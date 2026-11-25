@@ -3,11 +3,13 @@
   boundary-shape matrix, thread ownership, compiler rejections and an nREPL
   end-to-end drive. `test/goose/export_abi.clj` is the only test/probe file.
 
-  goose_init resolves to the first library loaded in a process, so the three
-  goose samples are combined into `../goose/export_abi.goose` and built as ONE
+  Host FFI binds goose_init by name, so it resolves to whichever library
+  the loader saw first (loader symbol interposition over per-image init
+  flags); therefore the three goose samples are combined into
+  `../gs/export_abi.goose` and built as ONE
   dylib by the `goose-lib` task, which `jolt test` and `jolt opt` run first.
 
-  Every type's C shape comes from the generated `../goose/export_abi.h`; the
+  Every type's C shape comes from the generated `../gs/export_abi.h`; the
   header wraps all types in `#pragma pack(push, 1)`, while jolt.ffi/layout
   does not model packing. Packed values therefore usually cross as runs of
   :uint8 with fields at byte offsets, not as natural Jolt layouts — except
@@ -63,8 +65,8 @@
           code (.waitFor p)]
       {:exit code :out out})))
 
-(ffi/load-library {:darwin "../goose/libexport_abi.dylib"
-                   :linux  "../goose/libexport_abi.so"})
+(ffi/load-library {:darwin "../gs/libexport_abi.dylib"
+                   :linux  "../gs/libexport_abi.so"})
 
 ;; ------------------------------------------------------------------
 ;; Bindings. All three samples share this one goose_init.
@@ -79,11 +81,16 @@
   [[:by-value [:struct [[:data :pointer] [:len :int64]]]]] :int64)
 (ffi/defcfn vm-last-abort "goose_vm_last_abort" [:pointer] :pointer)
 
-;; Value-only exports — what may be called from a foreign thread.
+;; Thread-ownership probes, grouped by shape for organization (the oracle
+;; guards all exports identically — no value-vs-heap distinction).
 (ffi/defcfn sc-add "sc_add" [:int64 :int64] :int64)
 (ffi/defcfn sc-fib "sc_fib" [:int64] :int64)
 (ffi/defcfn sc-fixed-array "sc_fixed_array" [:int64] :int64)
 (ffi/defcfn sc-sum-stack "sc_sum_stack" [:int64] :int64)
+(ffi/defcfn sc-sum-shrink "sc_sum_shrink" [:int64] :int64)
+(ffi/defcfn sc-str-len "sc_str_len" [:int64] :int64)
+(ffi/defcfn sc-tail-sum "sc_tail_sum" [:int64] :int64)
+(ffi/defcfn sc-root-sum "sc_root_sum" [:int64] :int64)
 (ffi/defcfn sc-sum-slice "sc_sum_slice"
   [[:by-value [:struct [[:data :pointer] [:len :int64]]]]] :int64)
 (ffi/defcfn sc-in-worker "sc_thread_double" [:int64] :int64)
@@ -304,15 +311,29 @@
       (doseq [[i v] (map-indexed vector xs)] (ffi/write base :int32 v (* 4 i)))
       (f (slice-of a base (count xs))))))
 
-(defn- fault?
-  "True when `f` ends in the SIGSEGV Jolt turns into an exception."
-  [f]
-  (try (f) false
-       (catch Throwable e
-         (boolean (re-find #"invalid memory reference" (str (ex-message e)))))))
-
 (defn- check [label want f]
   (is (= want (f)) label))
+
+(defn- off-thread-aborts?
+  "True when calling export `c-name` off the init thread ends the process
+   with goose's thread-ownership error. The check aborts its host (exit 1,
+   uncatchable in-process), so the fiber probe runs in a child `jolt`
+   process the way `nrepl-end-to-end` isolates its server. `sig` is the
+   probe's ffi signature and `call` its body, e.g. \"(probe-fn 5)\"."
+  ([c-name arg]
+   (off-thread-aborts? c-name "[:int64] :int64" (str "(probe-fn " arg ")")))
+  ([c-name sig call]
+   (let [path "/tmp/export-abi-thread-probe.clj"]
+     (spit path (str "(require '[jolt.ffi :as ffi] '[jolt.fibers :as fib])\n"
+                     "(ffi/load-library {:darwin \"../gs/libexport_abi.dylib\" :linux \"../gs/libexport_abi.so\"})\n"
+                     "(ffi/defcfn goose-init \"goose_init\" [:int :pointer] :void)\n"
+                     "(ffi/defcfn probe-fn \"" c-name "\" " sig ")\n"
+                     "(goose-init 0 ffi/null)\n"
+                     "(println :probe-result (fib/join (fib/spawn (fn [] " call "))))\n"
+                     "(System/exit 0)\n"))
+     (let [{:keys [exit out]} (sh "jolt" "run" path)]
+       (and (not (zero? exit))
+            (boolean (re-find #"must be called on the thread|invalid memory reference" out)))))))
 
 ;; ------------------------------------------------------------------
 ;; nREPL end-to-end helpers.
@@ -338,8 +359,8 @@
 (def ^:private e2e-form
   '(do
      (require '[jolt.ffi :as ffi])
-     (ffi/load-library {:darwin "../goose/libexport_abi.dylib"
-                        :linux "../goose/libexport_abi.so"})
+     (ffi/load-library {:darwin "../gs/libexport_abi.dylib"
+                        :linux "../gs/libexport_abi.so"})
      (ffi/defcfn gi "goose_init" [:int :pointer] :void)
      (ffi/defcfn gtr "goose_vm_try_run" [[:by-value [:struct [[:data :pointer] [:len :int64]]]]] :int64)
      (ffi/defcfn gla "goose_vm_last_abort" [:pointer] :pointer)
@@ -533,18 +554,43 @@
                 (read-shape buf))))))
 
 (deftest fibers-and-thread-ownership
-  (testing "value-only exports work from fibers"
-    (check "add" 5 #(fib/join (fib/spawn (fn [] (sc-add 2 3)))))
-    (check "fib" 832040 #(fib/join (fib/spawn (fn [] (sc-fib 30)))))
-    (check "fixed-size array" 136 #(fib/join (fib/spawn (fn [] (sc-fixed-array 1)))))
-    (check "caller's slice" 15 #(fib/join (fib/spawn (fn [] (sc-sum [1 2 3 4 5])))))
-    (is (every? #{832040}
-                (map fib/join
-                     (mapv (fn [_] (fib/spawn (fn [] (sc-fib 30)))) (range 20))))
-        "20 concurrent fibers"))
-  (testing "the runtime heap and goose threads fault off the init thread"
-    (is (fault? #(fib/join (fib/spawn (fn [] (sc-sum-stack 5))))))
-    (is (fault? #(fib/join (fib/spawn (fn [] (sc-in-worker 21)))))))
+  (testing "value-only exports work on the init thread"
+    (check "add" 5 #(sc-add 2 3))
+    (check "fib" 832040 #(sc-fib 30))
+    (check "fixed-size array" 136 #(sc-fixed-array 1))
+    (check "caller's slice" 15 #(sc-sum [1 2 3 4 5]))
+    (is (every? #{832040} (map (fn [_] (sc-fib 30)) (range 20)))
+        "20 repeated calls"))
+  (testing "every export aborts off the init thread"
+    ;; Subprocess probes: the ownership check aborts its host process, so
+    ;; these must never run in-process (they used to kill the nREPL server).
+    ;; Each probe still calls through a fiber; only the host is a child.
+    (is (off-thread-aborts? "sc_add" "[:int64 :int64] :int64" "(probe-fn 2 3)"))
+    (is (off-thread-aborts? "sc_fib" 30))
+    (is (off-thread-aborts? "sc_fixed_array" 1))
+    (is (off-thread-aborts? "sc_sum_slice"
+                            "[[:by-value [:struct [[:data :pointer] [:len :int64]]]]] :int64"
+                            (str "(ffi/with-arena [a]"
+                                 "  (let [base (ffi/alloc a 40)]"
+                                 "    (doseq [[i v] (map-indexed vector [1 2 3 4 5])]"
+                                 "      (ffi/write base :int64 v (* 8 i)))"
+                                 "    (let [sp (ffi/alloc a 16)]"
+                                 "      (ffi/write sp :pointer base 0)"
+                                 "      (ffi/write sp :int64 5 8)"
+                                 "      (probe-fn sp))))")))
+    (is (off-thread-aborts? "sc_sum_stack" 5))
+    (is (off-thread-aborts? "sc_thread_double" 21)))
+  (testing "local resizable types work on the init thread"
+    (check "grow-shrink drain" 20 #(sc-sum-shrink 5))
+    (check "string builder len" 3 #(sc-str-len 5))
+    (check "string builder len 2-digit" 4 #(sc-str-len 42))
+    (check "resizable-tail struct" 10 #(sc-tail-sum 5))
+    (check "local root owner" 15 #(sc-root-sum 5)))
+  (testing "local resizable types abort off the init thread"
+    (is (off-thread-aborts? "sc_sum_shrink" 5))
+    (is (off-thread-aborts? "sc_str_len" 5))
+    (is (off-thread-aborts? "sc_tail_sum" 5))
+    (is (off-thread-aborts? "sc_root_sum" 5)))
   (testing "the init thread still works after those faults"
     (check "heap" 10 #(sc-sum-stack 5))
     (check "worker" 42 #(sc-in-worker 21))

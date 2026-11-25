@@ -174,6 +174,20 @@ typedef struct { uint8_t len; uint8_t e[64]; } l64_u8;
 
 typedef struct { int64_t e[16]; } a16_i64;
 
+typedef struct ScAcc_g ScAcc_g;
+struct ScAcc_g {
+    int64_t total_g;
+    gs_rhdr vals_g;
+};
+
+typedef struct ScWs_g ScWs_g;
+typedef gs_i64 *r_i64 GS_ALIGN1;
+struct ScWs_g {
+    gs_rref items_g;
+    gs_rref scratch_g;
+    r_i64 calls_g;
+};
+
 typedef struct ByteSet_g ByteSet_g;
 typedef ByteSet_g *r_ByteSet_g GS_ALIGN1;
 typedef struct { uint8_t e[256]; } a256_b;
@@ -192,7 +206,6 @@ struct ByteSet_g {
 };
 
 typedef gs_i32 *r_i32 GS_ALIGN1;
-typedef gs_i64 *r_i64 GS_ALIGN1;
 #pragma pack(pop)
 
 #ifdef __cplusplus
@@ -214,38 +227,42 @@ gs_i64 sc_sum_slice(sl_i64 gs_export_arg0_9);
 gs_i64 sc_thread_double(gs_i64 gs_export_arg0_10);
 gs_i64 sc_thread_fail(gs_i64 gs_export_arg0_11);
 gs_i64 sc_fixed_array(gs_i64 gs_export_arg0_12);
-int8_t abi_i8(int8_t gs_export_arg0_13);
-uint8_t abi_u8(uint8_t gs_export_arg0_14);
-gs_i16 abi_i16(gs_i16 gs_export_arg0_15);
-gs_u16 abi_u16(gs_u16 gs_export_arg0_16);
-gs_i32 abi_i32(gs_i32 gs_export_arg0_17);
-gs_u32 abi_u32(gs_u32 gs_export_arg0_18);
-gs_i64 abi_i64(gs_i64 gs_export_arg0_19);
-gs_u64 abi_u64(gs_u64 gs_export_arg0_20);
-gs_f32 abi_f32(gs_f32 gs_export_arg0_21);
-gs_f64 abi_f64(gs_f64 gs_export_arg0_22);
-uint8_t abi_not(uint8_t gs_export_arg0_23);
-Pair_g abi_pair_make(gs_i32 gs_export_arg0_24, gs_i64 gs_export_arg1_4);
-gs_i64 abi_pair_sum(Pair_g gs_export_arg0_25);
-gs_f64 abi_mixed_sum(Mixed_g gs_export_arg0_26);
-gs_i64 abi_arr_sum(a4_i32 gs_export_arg0_27);
+gs_i64 sc_sum_shrink(gs_i64 gs_export_arg0_13);
+gs_i64 sc_str_len(gs_i64 gs_export_arg0_14);
+gs_i64 sc_tail_sum(gs_i64 gs_export_arg0_15);
+gs_i64 sc_root_sum(gs_i64 gs_export_arg0_16);
+int8_t abi_i8(int8_t gs_export_arg0_17);
+uint8_t abi_u8(uint8_t gs_export_arg0_18);
+gs_i16 abi_i16(gs_i16 gs_export_arg0_19);
+gs_u16 abi_u16(gs_u16 gs_export_arg0_20);
+gs_i32 abi_i32(gs_i32 gs_export_arg0_21);
+gs_u32 abi_u32(gs_u32 gs_export_arg0_22);
+gs_i64 abi_i64(gs_i64 gs_export_arg0_23);
+gs_u64 abi_u64(gs_u64 gs_export_arg0_24);
+gs_f32 abi_f32(gs_f32 gs_export_arg0_25);
+gs_f64 abi_f64(gs_f64 gs_export_arg0_26);
+uint8_t abi_not(uint8_t gs_export_arg0_27);
+Pair_g abi_pair_make(gs_i32 gs_export_arg0_28, gs_i64 gs_export_arg1_4);
+gs_i64 abi_pair_sum(Pair_g gs_export_arg0_29);
+gs_f64 abi_mixed_sum(Mixed_g gs_export_arg0_30);
+gs_i64 abi_arr_sum(a4_i32 gs_export_arg0_31);
 a4_i32 abi_arr_make(void);
-gs_i64 abi_static_sum(l4_i32 gs_export_arg0_28);
-gs_i64 abi_grid_sum(Grid_g gs_export_arg0_29);
-Color_g abi_color_next(Color_g gs_export_arg0_30);
-gs_f64 abi_shape_area(Shape_g gs_export_arg0_31);
-Shape_g abi_shape_make(gs_f64 gs_export_arg0_32, gs_f64 gs_export_arg1_5);
-gs_f64 abi_shape_sum(sl_Shape_g gs_export_arg0_33);
-void abi_pair_shift(r_Pair_g gs_export_arg0_34, gs_i32 gs_export_arg1_6);
-void abi_arr_bump(r_a4_i32 gs_export_arg0_35);
-void abi_grid_bump(r_Grid_g gs_export_arg0_36);
-void abi_shape_grow(r_Shape_g gs_export_arg0_37);
-void abi_color_advance(r_Color_g gs_export_arg0_38);
-gs_i64 abi_i32_sum_slice(sl_i32 gs_export_arg0_39);
-gs_i64 abi_pair_sum_slice(sl_Pair_g gs_export_arg0_40);
-gs_i64 abi_const_i32_sum(sl_i32 gs_export_arg0_41);
-Color_g abi_color_of(sl_Color_g gs_export_arg0_42, gs_i64 gs_export_arg1_7);
-const uint8_t * abi_hello(gs_i64 *gs_export_len_46);
+gs_i64 abi_static_sum(l4_i32 gs_export_arg0_32);
+gs_i64 abi_grid_sum(Grid_g gs_export_arg0_33);
+Color_g abi_color_next(Color_g gs_export_arg0_34);
+gs_f64 abi_shape_area(Shape_g gs_export_arg0_35);
+Shape_g abi_shape_make(gs_f64 gs_export_arg0_36, gs_f64 gs_export_arg1_5);
+gs_f64 abi_shape_sum(sl_Shape_g gs_export_arg0_37);
+void abi_pair_shift(r_Pair_g gs_export_arg0_38, gs_i32 gs_export_arg1_6);
+void abi_arr_bump(r_a4_i32 gs_export_arg0_39);
+void abi_grid_bump(r_Grid_g gs_export_arg0_40);
+void abi_shape_grow(r_Shape_g gs_export_arg0_41);
+void abi_color_advance(r_Color_g gs_export_arg0_42);
+gs_i64 abi_i32_sum_slice(sl_i32 gs_export_arg0_43);
+gs_i64 abi_pair_sum_slice(sl_Pair_g gs_export_arg0_44);
+gs_i64 abi_const_i32_sum(sl_i32 gs_export_arg0_45);
+Color_g abi_color_of(sl_Color_g gs_export_arg0_46, gs_i64 gs_export_arg1_7);
+const uint8_t * abi_hello(gs_i64 *gs_export_len_50);
 #ifdef __cplusplus
 }
 #endif

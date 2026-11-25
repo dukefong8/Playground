@@ -171,7 +171,7 @@ export "sc_noop" fn noop() {
 
 // ---- controls: these do use a data stack
 
-// A grow-shrink array: allocation and stack traffic.
+// A grow-only array: allocation and stack traffic.
 export "sc_sum_stack" fn sum_stack(n: i64) -> i64 {
     var s: i64[>..] = [];
     for i in n { s.push(i); }
@@ -221,6 +221,57 @@ export "sc_fixed_array" fn fixed_array(n: i64) -> i64 {
     for i in 16 { a[i] = i + n; }
     for x in a { t += x; }
     return t;
+}
+
+// ---- probes: local resizable types. Each allocates only inside the call
+// and returns a scalar, so the boundary stays within the export allowlist
+// (scalars by value) while the body exercises one resizable placement.
+
+// A grow-shrink array, drained via pop. Refs never escape into storage.
+export "sc_sum_shrink" fn sum_shrink(n: i64) -> i64 {
+    var s: i64[>..<] = [];
+    for i in n { s.push(i * 2); }
+    var t: i64 = 0;
+    while s.len > 0 { t += s.pop(); }
+    return t;
+}
+
+// A string builder: format into a local u8[>..], return its length.
+export "sc_str_len" fn str_len(n: i64) -> i64 {
+    var b: u8[>..] = [];
+    format(b, "n=", n);
+    return b.len;
+}
+
+// A resizable-tail struct, owned locally: the tail grows through the struct.
+struct ScAcc { total: i64, vals: i64[>..] }
+
+export "sc_tail_sum" fn tail_sum(n: i64) -> i64 {
+    var a = ScAcc { total: 0, vals: [] };
+    for i in n { a.vals.push(i); }
+    var t: i64 = 0;
+    for x in a.vals { t += x; }
+    a.total = t;
+    return a.total;
+}
+
+// A local root owner: several resizable fields under one lifetime, built and
+// consumed in-call, never crossing the boundary.
+root struct ScWs {
+    items: i64[>..] = [],
+    scratch: i64[>..<] = [],
+    calls: i64 = 0
+}
+
+export "sc_root_sum" fn root_sum(n: i64) -> i64 {
+    var state = ScWs { .. };
+    for i in n {
+        state.items.push(i);
+        state.calls += 1;
+    }
+    var t: i64 = 0;
+    for x in state.items { t += x; }
+    return t + state.calls;
 }
 // Exports covering every shape the docs say may cross a C boundary, so a host
 // can check the ABI in both directions (reference §24, "What may cross").
