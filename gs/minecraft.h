@@ -1,0 +1,395 @@
+#pragma once
+#include <stdint.h>
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
+#define GS_ALIGN1 __attribute__((aligned(1)))
+#else
+#define GS_ALIGN1
+#endif
+typedef int16_t gs_i16 GS_ALIGN1;
+typedef int32_t gs_i32 GS_ALIGN1;
+typedef int64_t gs_i64 GS_ALIGN1;
+typedef uint16_t gs_u16 GS_ALIGN1;
+typedef uint32_t gs_u32 GS_ALIGN1;
+typedef uint64_t gs_u64 GS_ALIGN1;
+typedef float gs_f32 GS_ALIGN1;
+typedef double gs_f64 GS_ALIGN1;
+typedef struct gs_stack gs_stack;
+#pragma pack(push, 1)
+typedef struct { uint8_t *base; int64_t len; } gs_rhdr;
+typedef struct { gs_rhdr *hdr; gs_stack *stk; } gs_rref;
+typedef struct { gs_rhdr *hdr; gs_stack *stk; gs_rhdr *fl; gs_stack *flstk; } gs_pref;
+
+typedef struct { double e[23]; } a23_f64;
+
+typedef struct { uint64_t e[20]; } a20_u64;
+
+typedef struct { uint64_t e[28]; } a28_u64;
+
+typedef struct { uint64_t e[1392]; } a1392_u64;
+
+typedef struct vec2_g_f32 vec2_g_f32;
+struct vec2_g_f32 {
+    float x_g;
+    float y_g;
+};
+
+typedef struct vec3_g_f32 vec3_g_f32;
+struct vec3_g_f32 {
+    float x_g;
+    float y_g;
+    float z_g;
+};
+
+typedef struct vec4_g_f32 vec4_g_f32;
+struct vec4_g_f32 {
+    float x_g;
+    float y_g;
+    float z_g;
+    float w_g;
+};
+
+typedef struct vec2_g_f64 vec2_g_f64;
+struct vec2_g_f64 {
+    double x_g;
+    double y_g;
+};
+
+typedef struct vec3_g_f64 vec3_g_f64;
+struct vec3_g_f64 {
+    double x_g;
+    double y_g;
+    double z_g;
+};
+
+typedef struct vec4_g_f64 vec4_g_f64;
+struct vec4_g_f64 {
+    double x_g;
+    double y_g;
+    double z_g;
+    double w_g;
+};
+
+typedef struct vec2_g_i32 vec2_g_i32;
+struct vec2_g_i32 {
+    int32_t x_g;
+    int32_t y_g;
+};
+
+typedef struct vec3_g_i32 vec3_g_i32;
+struct vec3_g_i32 {
+    int32_t x_g;
+    int32_t y_g;
+    int32_t z_g;
+};
+
+typedef struct vec4_g_i32 vec4_g_i32;
+struct vec4_g_i32 {
+    int32_t x_g;
+    int32_t y_g;
+    int32_t z_g;
+    int32_t w_g;
+};
+
+typedef struct gfx_mat4_g3 gfx_mat4_g3;
+struct gfx_mat4_g3 {
+    vec4_g_f32 c0_g;
+    vec4_g_f32 c1_g;
+    vec4_g_f32 c2_g;
+    vec4_g_f32 c3_g;
+};
+
+typedef struct { uint8_t e[8]; } a8_u8;
+
+typedef struct { uint8_t *data; int64_t len; } sl_u8;
+
+typedef struct { sl_u8 e[8]; } a8_sl_u8;
+
+typedef struct Game_g Game_g;
+typedef struct Player_g Player_g;
+struct Player_g {
+    vec3_g_f32 feet_g;
+    float velocity_g;
+    float yaw_g;
+    float pitch_g;
+    uint8_t grounded_g;
+};
+
+typedef struct { int32_t e[8]; } a8_i32;
+
+struct Game_g {
+    uint32_t version_g;
+    uint32_t seed_g;
+    Player_g player_g;
+    a8_i32 bag_g;
+    int32_t tool_g;
+    int32_t selected_g;
+};
+
+typedef struct { uint8_t e[256000]; } a256000_u8;
+
+typedef struct Mesh_g Mesh_g;
+typedef struct gfx_Buffer_g3 gfx_Buffer_g3;
+struct gfx_Buffer_g3 {
+    uint32_t id_g;
+};
+
+struct Mesh_g {
+    gfx_Buffer_g3 vertices_g;
+    gfx_Buffer_g3 indices_g;
+    int64_t count_g;
+    uint8_t dirty_g;
+};
+
+typedef struct { Mesh_g e[25]; } a25_Mesh_g;
+
+typedef struct { vec4_g_f32 e[16]; } a16_vec4_g_f32;
+
+typedef struct { uint8_t len; uint8_t e[100]; } l100_u8;
+
+typedef struct Debris_g Debris_g;
+struct Debris_g {
+    vec3_g_f32 pos_g;
+    vec3_g_f32 velocity_g;
+    float life_g;
+    int64_t tile_g;
+};
+
+typedef struct { Debris_g e[48]; } a48_Debris_g;
+
+typedef struct { vec3_g_i32 e[16]; } a16_vec3_g_i32;
+
+typedef struct Cell_g Cell_g;
+struct Cell_g {
+    int64_t x_g;
+    int64_t y_g;
+    int64_t z_g;
+};
+
+typedef struct { Cell_g e[6]; } a6_Cell_g;
+
+typedef struct { vec2_g_f32 e[4]; } a4_vec2_g_f32;
+
+typedef struct { int64_t e[6400]; } a6400_i64;
+
+typedef struct { uint8_t e[4]; } a4_u8;
+
+typedef Game_g *r_Game_g GS_ALIGN1;
+typedef struct Hit_g Hit_g;
+struct Hit_g {
+    uint8_t found_g;
+    Cell_g at_g;
+    Cell_g before_g;
+    float distance_g;
+};
+
+typedef struct { uint8_t e[7]; } a7_u8;
+
+typedef struct { int64_t e[13]; } a13_i64;
+
+typedef struct { vec2_g_f32 e[8]; } a8_vec2_g_f32;
+
+typedef struct { Game_g e[1]; } a1_Game_g;
+
+typedef struct { float e[1]; } a1_f32;
+
+typedef struct gfx_Texture_g3 gfx_Texture_g3;
+struct gfx_Texture_g3 {
+    uint32_t id_g;
+};
+
+typedef struct gfx_TextureDesc_g3 gfx_TextureDesc_g3;
+struct gfx_TextureDesc_g3 {
+    int32_t kind_g;
+    int32_t format_g;
+    int32_t usage_g;
+    int32_t width_g;
+    int32_t height_g;
+    int32_t depth_g;
+    int32_t mips_g;
+    int32_t samples_g;
+};
+
+typedef gfx_TextureDesc_g3 *r_gfx_TextureDesc_g3 GS_ALIGN1;
+typedef struct gfx_Region_g3 gfx_Region_g3;
+struct gfx_Region_g3 {
+    int32_t mip_g;
+    int32_t layer_g;
+    int32_t x_g;
+    int32_t y_g;
+    int32_t z_g;
+    int32_t w_g;
+    int32_t h_g;
+    int32_t d_g;
+};
+
+typedef gfx_Region_g3 *r_gfx_Region_g3 GS_ALIGN1;
+typedef struct gfx_Sampler_g3 gfx_Sampler_g3;
+struct gfx_Sampler_g3 {
+    uint32_t id_g;
+};
+
+typedef struct gfx_SamplerDesc_g3 gfx_SamplerDesc_g3;
+struct gfx_SamplerDesc_g3 {
+    int32_t min_filter_g;
+    int32_t mag_filter_g;
+    int32_t mip_filter_g;
+    int32_t wrap_u_g;
+    int32_t wrap_v_g;
+    int32_t wrap_w_g;
+    float max_anisotropy_g;
+    int32_t compare_g;
+};
+
+typedef gfx_SamplerDesc_g3 *r_gfx_SamplerDesc_g3 GS_ALIGN1;
+typedef struct gfx_Pipeline_g3 gfx_Pipeline_g3;
+struct gfx_Pipeline_g3 {
+    uint32_t id_g;
+};
+
+typedef struct gfx_PipelineDesc_g3 gfx_PipelineDesc_g3;
+typedef struct { uint8_t e[16]; } a16_u8;
+
+struct gfx_PipelineDesc_g3 {
+    int32_t primitive_g;
+    int32_t cull_g;
+    uint8_t clockwise_g;
+    uint8_t wireframe_g;
+    uint8_t depth_test_g;
+    uint8_t depth_write_g;
+    int32_t depth_compare_g;
+    int32_t blend_g;
+    int32_t instance_location_g;
+    float depth_bias_g;
+    float depth_bias_slope_g;
+    a16_u8 formats_g;
+};
+
+typedef gfx_PipelineDesc_g3 *r_gfx_PipelineDesc_g3 GS_ALIGN1;
+typedef struct Vertex_g Vertex_g;
+struct Vertex_g {
+    vec3_g_f32 pos_g;
+    vec3_g_f32 normal_g;
+    vec2_g_f32 uv_g;
+    float shade_g;
+    float material_g;
+};
+
+typedef struct { Vertex_g e[288]; } a288_Vertex_g;
+
+typedef vec2_g_i32 *r_vec2_g_i32 GS_ALIGN1;
+typedef vec2_g_f32 *r_vec2_g_f32 GS_ALIGN1;
+typedef struct gfx_Event_g3 gfx_Event_g3;
+struct gfx_Event_g3 {
+    int32_t kind_g;
+    int32_t scancode_g;
+    int32_t keycode_g;
+    int32_t mods_g;
+    uint8_t down_g;
+    uint8_t repeat_g;
+    int32_t button_g;
+    int32_t clicks_g;
+    uint32_t codepoint_g;
+    float x_g;
+    float y_g;
+};
+
+typedef struct { gfx_Event_g3 *data; int64_t len; } sl_gfx_Event_g3;
+
+typedef struct { int64_t e[6]; } a6_i64;
+
+typedef struct Scene_g Scene_g;
+struct Scene_g {
+    gfx_mat4_g3 view_proj_g;
+    vec4_g_f32 eye_g;
+    vec4_g_f32 target_g;
+    a16_vec4_g_f32 lights_g;
+    vec4_g_f32 haze_g;
+    vec4_g_f32 sun_g;
+};
+
+typedef struct Sky_g Sky_g;
+struct Sky_g {
+    vec4_g_f32 ahead_g;
+    vec4_g_f32 right_g;
+    vec4_g_f32 up_g;
+    vec4_g_f32 info_g;
+    vec4_g_f32 sun_g;
+    vec4_g_f32 haze_g;
+};
+
+typedef struct gfx_PassDesc_g3 gfx_PassDesc_g3;
+typedef struct { gfx_Texture_g3 e[4]; } a4_gfx_Texture_g3;
+
+struct gfx_PassDesc_g3 {
+    a4_gfx_Texture_g3 color_g;
+    a4_gfx_Texture_g3 resolve_g;
+    gfx_Texture_g3 depth_g;
+    int32_t layer_g;
+    int32_t mip_g;
+    uint8_t clear_color_g;
+    uint8_t clear_depth_g;
+    vec4_g_f32 color_value_g;
+    float depth_value_g;
+};
+
+typedef gfx_PassDesc_g3 *r_gfx_PassDesc_g3 GS_ALIGN1;
+typedef struct { Sky_g e[1]; } a1_Sky_g;
+
+typedef struct { gfx_mat4_g3 e[1]; } a1_gfx_mat4_g3;
+
+typedef struct { Scene_g e[1]; } a1_Scene_g;
+
+typedef struct { vec4_g_f32 e[1]; } a1_vec4_g_f32;
+
+typedef struct { uint32_t e[6]; } a6_u32;
+
+typedef struct { sl_u8 e[9]; } a9_sl_u8;
+
+typedef struct HudVertex_g HudVertex_g;
+struct HudVertex_g {
+    vec2_g_f32 pos_g;
+    vec2_g_f32 uv_g;
+    a4_u8 color_g;
+};
+
+typedef struct { HudVertex_g e[6]; } a6_HudVertex_g;
+
+typedef struct { sl_u8 e[4]; } a4_sl_u8;
+
+typedef struct gfx_ComputePipeline_g3 gfx_ComputePipeline_g3;
+struct gfx_ComputePipeline_g3 {
+    uint32_t id_g;
+};
+
+typedef struct { gfx_Buffer_g3 *data; int64_t len; } sl_gfx_Buffer_g3;
+
+typedef struct { gfx_Texture_g3 *data; int64_t len; } sl_gfx_Texture_g3;
+
+typedef struct ByteSet_g ByteSet_g;
+typedef ByteSet_g *r_ByteSet_g GS_ALIGN1;
+typedef struct { uint8_t e[256]; } a256_b;
+
+typedef struct { uint8_t e[3]; } a3_u8;
+
+struct ByteSet_g {
+    a256_b members_g;
+    uint8_t kind_g;
+    uint8_t invert_g;
+    a3_u8 bytes_g;
+    a16_u8 lo_g;
+    a16_u8 hi_g;
+};
+
+typedef gs_i32 *r_i32 GS_ALIGN1;
+typedef gs_i64 *r_i64 GS_ALIGN1;
+#pragma pack(pop)
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+void goose_init(int argc, char **argv);
+void goose_exit(void);
+void run_game(gs_u32 gs_export_arg0, gs_i64 gs_export_arg1);
+#ifdef __cplusplus
+}
+#endif
