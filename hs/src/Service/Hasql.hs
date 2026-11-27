@@ -2,18 +2,21 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The Hasql service: the connection pool the app threads through its
--- handlers, the session runner over it, and the hasql session, statement and
--- error types re-exported so call sites need only this module.
+-- handlers, its scoped lifetime, the session runner over it, and the hasql
+-- session, statement and error types re-exported so call sites need only this
+-- module.
 module Service.Hasql
   ( Pool.Pool
   , module Hasql.Session
   , module Hasql.Statement
   , module Hasql.Errors
+  , poolScope
   , acquirePool
   , releasePool
   , runDb
   ) where
 
+import Fx (Scope, acquire, registerRelease, runTotalIO)
 import Hasql.Connection.Settings qualified as Connection
 import Hasql.Errors
 import Hasql.Pool qualified as Pool
@@ -38,6 +41,15 @@ acquirePool = do
 
 releasePool :: Pool.Pool -> IO ()
 releasePool = Pool.release
+
+-- | The pool for the lifetime of the scope, released on scope exit, thread
+-- cancellation included. Acquisition and release are total IO: a failure is a
+-- fatal application error, not an error a request could answer.
+poolScope :: Scope Void Pool.Pool
+poolScope = do
+  pool <- acquire (runTotalIO (const acquirePool))
+  registerRelease (runTotalIO (const (releasePool pool)))
+  pure pool
 
 runDb :: Pool.Pool -> Session a -> IO (Either Pool.UsageError a)
 runDb = Pool.use

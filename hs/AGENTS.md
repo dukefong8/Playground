@@ -115,15 +115,15 @@ rules use.
 
 ```
 src/
-  Main.hs           entry: brackets the pool + logger, serves Site.app on :8000
+  Main.hs           entry: scopes the pool + logger with Fx, serves Site.app on :8000
   Site.hs           composes the features: every controller entry point, and the one
                     embedded-asset app, behind the /static, /app and /servant mounts
   Prelude.hs        project prelude; must keep this name
   Service/          shared modules — any feature may import these
     Grace.hs          the LLM-runner module: one runner per process, stubbed in tests
-    Hasql.hs          the persistence module; its interface is (Pool, Session, runDb)
+    Hasql.hs          the persistence module; its interface is (Pool, poolScope, runDb)
     Http.hs           RouteHandler, error mapping, body parsing — no HTML
-    Logger.hs         colog actions (logInfo, logError, closeLogger)
+    Logger.hs         colog actions (logInfo, logError, loggerScope)
   Htmx/             shared view modules — any view may import these
     Prelude.hs        the deep view module: the single import surface, and the only renderer
     QQ.hs             hsx, with the htmx v4 attribute allowlist

@@ -7,14 +7,20 @@ module Main
 import Network.Wai.Handler.Warp qualified as Wai
 import Rapid
 
-import Service.Hasql
-import Service.Logger (closeLogger)
+import Fx (runFx, runTotalIO, scoping)
+import Service.Hasql (poolScope)
+import Service.Logger (loggerScope)
 import Site (app)
 
 -- $> main
 main :: IO ()
-main = do
-  bracket acquirePool releasePool \pool ->
-    bracket_ pass closeLogger $
-      rapid 0 \r -> restart r "server" $
+main =
+  rapid 0 \r ->
+    restart r "server" serve
+
+serve :: IO ()
+serve =
+  runFx $
+    scoping (poolScope <* loggerScope) $
+      runTotalIO \pool ->
         Wai.run 8000 (app pool)
