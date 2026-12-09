@@ -45,7 +45,7 @@ releasePool = Pool.release
 -- | The pool for the lifetime of the scope, released on scope exit, thread
 -- cancellation included. Acquisition and release are total IO: a failure is a
 -- fatal application error, not an error a request could answer.
-poolScope :: Scope Void Pool.Pool
+poolScope :: Scope IO Void Pool.Pool
 poolScope = do
   pool <- acquire (runTotalIO (const acquirePool))
   registerRelease (runTotalIO (const (releasePool pool)))

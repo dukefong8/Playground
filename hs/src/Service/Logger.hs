@@ -29,7 +29,7 @@ installed = unsafePerformIO (newIORef (const pass))
 -- | Acquire the stdout fast-logger for the lifetime of the scope. Release
 -- silences the process before closing the handle, so no line can be sent to a
 -- closed logger.
-loggerScope :: Scope Void ()
+loggerScope :: Scope IO Void ()
 loggerScope = do
   (_, close) <- acquire (runTotalIO (const openLogger))
   registerRelease (runTotalIO (const (nullLogger >> close)))

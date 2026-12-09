@@ -29,7 +29,7 @@ import Servant hiding (respond)
 import Servant.API.Generic
 import Servant.API.Raw (RawM)
 import Servant.Server.Generic
-import Servant.Server.Internal.Handler (pattern MkHandler)
+import Servant.Server.Internal.Handler (data MkHandler)
 
 import Home.Route (notFoundResponse)
 import Htmx.Prelude (HTML, Html, IsHtmxRequest)
