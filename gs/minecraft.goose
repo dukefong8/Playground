@@ -81,9 +81,7 @@ struct Player {
     grounded: bool,
 }
 
-// This small, pointer-free record is the save header. The world grid and
-// renderer state live in the host-owned Session, outside Game.
-struct Game {
+struct SaveHeader {
     version:  u32,
     seed:     u32,
     player:   Player,
@@ -193,7 +191,7 @@ let MAX_DEBRIS = 48;
 struct Debris { pos: float3, velocity: float3, life: f32, tile: i64 }
 
 struct World {
-    game:         Game,
+    game:         SaveHeader,
     blocks:       u8[VOLUME],
     day_time:     f32,
     lamps:        float4[MAX_LAMPS],
@@ -370,7 +368,7 @@ fn respawn(w: World&) {
     w.game.player = Player { feet: float3 { 40.5, 41.0, 40.5 }, .. };
 }
 fn generate(w: World&, seed: u32) {
-    w.game = Game { version: 1, seed: seed, .. };
+    w.game = SaveHeader { version: 1, seed: seed, .. };
     w.day_time = 90.0;
     w.debris = [Debris { .. }; MAX_DEBRIS];
     w.message_time = 0.0;
@@ -419,7 +417,7 @@ fn generate(w: World&, seed: u32) {
             }
         }
     }
-    tree(w, 38, 34);           // The first resource is always a few steps away.
+    tree(w, 38, 34);
     respawn(w);
     find_lamps(w);
     dirty_all(w);
@@ -671,7 +669,7 @@ fn craft_batches(w: World&, recipe: i64, all: bool) -> i64 {
 
 // --- explicit saves ----------------------------------------------------------
 
-fn valid_save(g: const Game&, cells: const u8[:]) -> bool {
+fn valid_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
     if cells.len != VOLUME { return false; }
     if g.version != 1 || g.tool < 0 || g.tool > 2 || g.selected < 0 || g.selected >= SLOTS {
         return false;
@@ -706,7 +704,7 @@ fn save_image(w: World&) -> u8[>..] {
 fn restore(w: World&, image: const u8[:]) -> bool {
     // The header uses Goose's framed serialization; the grid is just bytes
     // of block IDs. Validate both before changing anything in the game.
-    let header_size = to_bytes([Game { .. }]).len;
+    let header_size = to_bytes([SaveHeader { .. }]).len;
     let grid_end = 4 + header_size + VOLUME;
     let clock_size = to_bytes([w.day_time]).len;
     if image.len < 4 { return false; }
@@ -714,7 +712,7 @@ fn restore(w: World&, image: const u8[:]) -> bool {
     if legacy {
         if image.len != grid_end { return false; }
     } else if image[..4] != "GSM2" || image.len != grid_end + clock_size { return false; }
-    var header, ok = from_bytes<Game[>..]>(image[4..4 + header_size]);
+    var header, ok = from_bytes<SaveHeader[>..]>(image[4..4 + header_size]);
     if !ok || header.len != 1 { return false; }
     let saved_blocks = image[4 + header_size..grid_end];
     if !valid_save(header[0], saved_blocks) { return false; }
@@ -1304,7 +1302,7 @@ fn gameplay_tests(w: World&) {
 
     // A small, controlled arena isolates movement and interaction from the
     // terrain generator. All checks call the same functions as the game.
-    w.game = Game { version: 1, seed: 7, .. };
+    w.game = SaveHeader { version: 1, seed: 7, .. };
     for i in VOLUME { w.blocks[i] = AIR; }
     for z in DEPTH {
         for x in WIDTH { put(w, cell(x, 0, z), BEDROCK); }
@@ -1332,9 +1330,9 @@ fn gameplay_tests(w: World&) {
     w.game.selected = 0;
     pick_material(w, Hit { true, hit.before, hit.at, 1.0 });
     assert(w.game.selected == 6 && w.game.bag[6] == 3);
-    assert(!place(w, hit));                // Cannot place twice in the same cell.
+    assert(!place(w, hit));
     let self_hit = Hit { true, cell(10, 1, 9), cell(10, 1, 10), 1.0 };
-    assert(!place(w, self_hit));               // Cannot trap the player in a block.
+    assert(!place(w, self_hit));
     assert(mine(w, hit.before) && w.lamp_count == 0);
     for i in 120 { walk(w, float2_0, false, false); }
     assert(w.game.player.grounded && abs(w.game.player.feet.y - 1.0) < 0.005);
@@ -1386,7 +1384,7 @@ fn gameplay_tests(w: World&) {
     w.game.player = Player { feet: float3 { 60.5, 4.001, 60.5 }, grounded: true, .. };
     put(w, cell(60, 3, 60), AIR);
     for i in 120 { walk(w, float2_0, false, false, true); }
-    assert(w.game.player.feet.y < 1.01);       // Mining the floor still makes us fall.
+    assert(w.game.player.feet.y < 1.01);
 
     // Bulk crafting consumes only complete recipes, respects stack space,
     // and buys a permanent tool once. Ordinary crafting still makes one batch.
@@ -1446,7 +1444,7 @@ fn gameplay_tests(w: World&) {
     let bad_clock = save_image(w);
     w.day_time = 450.0;
     assert(!restore(w, bad_clock) && w.day_time == 450.0);
-    let grid_start = 4 + to_bytes([Game { .. }]).len;
+    let grid_start = 4 + to_bytes([SaveHeader { .. }]).len;
     var legacy: u8[>..] = [];
     legacy.append(image[..grid_start + VOLUME]);
     legacy[3] = '1';
@@ -1562,7 +1560,6 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
         gfx::set_mouse_relative(false);
         return inspect_game(s);
     }
-    // A logical canvas keeps the HUD legible on high-density screens.
     let scale = max(0.5, min<f32>(pixels.x / 960.0, pixels.y / 600.0));
     let screen = float2 { pixels.x / scale, pixels.y / scale };
     let mouse = if c.pointer_active {
@@ -1621,7 +1618,6 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
             say(s.world, "MOUSE CAPTURE FAILED - USE ARROW KEYS TO LOOK");
         }
     }
-    // A resume/menu click must be released before it can mine or build.
     if !left_down && !right_down {
         s.play.wait_for_buttons = false;
     }
@@ -1706,8 +1702,6 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
     } else { s.play.progress = 0.0; s.play.place_delay = 0.0; }
     rebuild_dirty(s.world, s.renderer);
 
-    // The frame's temporary HUD array is freed at this iteration's end.
-    // Reuse its GPU buffer until growth needs a larger one.
     var hud_vertices: HudVertex[>..] = [];
     hud(s, hud_vertices, screen, hit, s.play.progress, s.play.crafting, s.play.paused, s.play.help);
     let hud_bytes = bytes_of(hud_vertices);

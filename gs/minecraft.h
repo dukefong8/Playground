@@ -121,8 +121,8 @@ typedef struct { uint8_t e[4]; } a4_u8;
 
 typedef struct World_g World_g;
 typedef World_g *r_World_g GS_ALIGN1;
-typedef struct Game_g Game_g;
-typedef Game_g *r_Game_g GS_ALIGN1;
+typedef struct SaveHeader_g SaveHeader_g;
+typedef SaveHeader_g *r_SaveHeader_g GS_ALIGN1;
 typedef struct Hit_g Hit_g;
 struct Hit_g {
     uint8_t found_g;
@@ -220,7 +220,7 @@ struct Player_g {
 
 typedef struct { int32_t e[8]; } a8_i32;
 
-struct Game_g {
+struct SaveHeader_g {
     uint32_t version_g;
     uint32_t seed_g;
     Player_g player_g;
@@ -250,7 +250,7 @@ typedef struct { int64_t e[6400]; } a6400_i64;
 typedef struct { uint8_t e[25]; } a25_b;
 
 struct World_g {
-    Game_g game_g;
+    SaveHeader_g game_g;
     a256000_u8 blocks_g;
     float day_time_g;
     a16_vec4_g_f32 lamps_g;
@@ -326,7 +326,7 @@ typedef struct { int64_t e[13]; } a13_i64;
 
 typedef struct { vec2_g_f32 e[8]; } a8_vec2_g_f32;
 
-typedef struct { Game_g e[1]; } a1_Game_g;
+typedef struct { SaveHeader_g e[1]; } a1_SaveHeader_g;
 
 typedef struct { float e[1]; } a1_f32;
 

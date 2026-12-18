@@ -37,12 +37,12 @@
             [:progress :float]
             [:flags frame-flags-layout]]])
 
-(def ^:private library
+(defonce ^:private library
   (delay
     (ffi/load-library {:mac "../gs/libminecraft.dylib"
                        :linux "../gs/libminecraft.so"})))
 
-(def ^:private api
+(defonce ^:private api
   (delay
     (let [lib @library]
       {:goose-init (ffi/cfn lib "goose_init" [:int :pointer] :void)
@@ -53,12 +53,11 @@
        :inspect (ffi/cfn lib "mc_inspect" [:pointer] frame-layout)
        :close (ffi/cfn lib "mc_close" [:pointer] :void)})))
 
-(def ^:private active-session (atom false))
+(defonce ^:private active-session (atom false))
 
 (defrecord Session [arena ptr thread closed?])
 
 (defn- c-argv
-  "Write args into arena a as a NULL-terminated char**."
   [a args]
   (let [ptr-size (ffi/sizeof :pointer)
         argv (ffi/alloc a (* (inc (count args)) ptr-size))]

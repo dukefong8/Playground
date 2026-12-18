@@ -124,7 +124,7 @@ struct FrameState {
 }
 
 struct World {
-    game: Game,
+    game: SaveHeader,
     blocks: u8[VOLUME],
     day_time: f32,
     lamps: float4[MAX_LAMPS],
