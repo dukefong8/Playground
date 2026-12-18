@@ -20,7 +20,7 @@ Babashka is a fast-starting Clojure interpreter for scripting, powered by SCI. I
 
 Before writing or planning Babashka code, get a live bb REPL. It is the difference between verifying and guessing, and it applies to planning and reviewing too — probing `fs/glob` semantics, a `diff` exit code, or JSON shapes while you plan is cheaper than discovering the answer in the implementer's third iteration.
 
-Drive a bb nREPL with `bb repl --connect`, feeding code on **stdin** — a heredoc, so quoting never bites:
+Drive a bb nREPL with `bb repl --connect`. The `bb nrepl-server` command writes `.nrepl-port`, so `bb repl --connect` without an address finds it. Pass `[addr]` to override; the built-in server defaults to port 1667. For scripted work, use `-e <expr>` or a trailing file path, both of which run on the server and exit. Use stdin for multiple forms:
 
 ```bash
 bb nrepl-server 7888 &          # or a project task: bb nrepl [port]
@@ -29,9 +29,12 @@ bb repl --connect 7888 <<'EOF'
 (require '[babashka.fs :as fs] :reload)
 (fs/glob "." "**.clj")
 EOF
+
+bb repl --connect 7888 -e '(fs/exists? ".")'
+bb repl --connect 7888 probe.clj
 ```
 
-Each form evaluates in turn and prints its value. A file argument does not work — `bb repl --connect 7888 probe.clj` connects, prompts and evaluates nothing — and neither does `-e`, which is silently ignored. Stdin is the only reliable channel.
+Stdin evaluates each form in turn and prints its value with the banner and prompt. For one-shot evaluation use `-e` or a file path; both run on the server and exit. Verified on Babashka v1.13.232.
 
 Worth having as a task in any project of size, so nobody has to remember the port:
 
@@ -58,7 +61,7 @@ One more trap: a server started **before** you changed `:paths` will not see the
 
 **`brepl` is a third client**, worth knowing when the other two are awkward. It is a standalone binary (lichtstein/brepl) that evaluates what it is given with no connect step: a positional arg, `-e <expr>`, or a quoted heredoc on stdin — the same stdin discipline as above. Two capabilities the others lack:
 
-- **Port discovery.** `-p <port>`, else `.nrepl-port`, else `BREPL_PORT`, else a scan for a running Clojure/bb nREPL rooted at the current directory. `bb repl --connect` needs the port up front; this one finds it.
+- **Port discovery.** `-p <port>`, else `.nrepl-port`, else `BREPL_PORT`, else a scan for a running Clojure/bb nREPL rooted at the current directory. `bb repl --connect` also reads `.nrepl-port` when called without an address. `brepl` adds `BREPL_PORT` and a scan for a matching running server.
 - **`brepl balance <file> [--dry-run]`** repairs unbalanced brackets and parens — the recovery move for a file too broken to load into the REPL at all.
 
 `brepl -f <file>` loads a whole file, resolving the port by searching upward from *the file's* directory rather than the cwd — the right behavior when the file lives in a different project than the one you are standing in.
@@ -247,7 +250,12 @@ Keep it cheap and quiet. It must not print: anything on stdout lands in the outp
 
 - **`group:action`** — the colon reads as a namespace (`lsp:format`, `lib:check`, `hooks:install`) and keeps related tasks adjacent when the file is laid out in groups.
 - **`-private-task`** — a leading dash hides it from `bb tasks` while leaving it runnable. Use it for helpers other tasks `run` or `depends` on.
-- **`:override-builtin true`** — required when you deliberately shadow a built-in task name such as `run`, `test` or `help`.
+- **`:override-builtin true`.** Put it inside the task map to suppress the override warning when you deliberately shadow a built-in command or task name such as `nrepl-server`, `run`, `test`, or `help`:
+
+  ```clojure
+  nrepl-server {:override-builtin true
+                :task (start-server!)}
+  ```
 
 ### Report-only and strict: the pair pattern
 
@@ -497,6 +505,9 @@ See [references/scittle-nrepl.md](references/scittle-nrepl.md) for the page snip
 | Expecting session state to survive between `bb repl --connect` calls | Each call clones a fresh session: namespaces, vars and aliases persist, `in-ns`/`binding`/`*1` do not |
 | Reaching for `clojure -M:attach` to batch forms | `bb repl --connect` starts in ms and pipes clean output; attach pays a JVM and ANSI to strip |
 | Assuming a form sent to a terminal's nREPL server shows up on that terminal | Responses route to the requesting connection; typing into the terminal is a separate channel |
+| Assuming `bb repl --connect -e` or a file argument is ignored | Current bb evaluates both on the server and exits; use stdin for multiple forms or interactive input |
+| Expecting `bb repl --connect` to require an explicit port | With no address it reads `.nrepl-port`; pass `[addr]` to override |
+| Putting `:override-builtin true` at bb.edn top level | Put it inside the task map to suppress the warning |
 
 ## Source material
 

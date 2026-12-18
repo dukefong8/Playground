@@ -20,16 +20,16 @@
   - babashka.ffi returns a struct by value as a map and takes one as a map, so
     the `abi_*_make` results are read by writing the map into a buffer instead
     of Jolt's leading out-pointer convention.
-  - A native SIGSEGV aborts the babashka process (exit 99). It cannot be
-    turned into an exception, so the two off-thread fault probes run in a
-    fresh `bb -e` process and assert the crash.
+  - A refused export aborts the babashka process with goose's runtime error
+    (exit 1). It cannot be caught, so each off-thread probe runs in a fresh
+    `bb -e` process and asserts that exit and message.
   - `:uint64` arguments are Clojure longs, so 18000000000000000000 crosses as
     its signed bit pattern and comes back signed.
-  - Jolt fibers become `future`s, and the thread matrix also covers raw
-    platform threads, virtual threads, and core.async go blocks. With
-    core.async 1.8.741 a go block runs on a virtual thread. The ownership rule
-    is the same in every context: value-only exports work, heap and goose
-    worker exports fault."
+  - Jolt fibers become futures, and the thread matrix also covers raw platform
+    threads, virtual threads, and core.async go blocks. The ownership rule is
+    the same in every context. Only the thread that called `goose_init` may
+    call an export. Every export from another thread is a runtime error
+    (reference §24, spec §7.11)."
   (:require [babashka.ffi :as ffi]
             [babashka.process :as process]
             [clojure.core.async :as async]
@@ -66,7 +66,8 @@
 (def ^:private vm-try-run (cfn "goose_vm_try_run" [slice-layout] :int64))
 (def ^:private vm-last-abort (cfn "goose_vm_last_abort" [:pointer] :pointer))
 
-;; Value-only exports — what may be called from a foreign thread.
+;; Thread-ownership probes, grouped by shape. In a program that starts
+;; workers, every export must be called on the goose_init thread.
 (def ^:private sc-add (cfn "sc_add" [:int64 :int64] :int64))
 (def ^:private sc-fib (cfn "sc_fib" [:int64] :int64))
 (def ^:private sc-fixed-array (cfn "sc_fixed_array" [:int64] :int64))
@@ -74,6 +75,10 @@
 (def ^:private sc-sum-slice (cfn "sc_sum_slice" [slice-layout] :int64))
 (def ^:private sc-in-worker (cfn "sc_thread_double" [:int64] :int64))
 (def ^:private sc-worker-fail (cfn "sc_thread_fail" [:int64] :int64))
+(def ^:private sc-sum-shrink (cfn "sc_sum_shrink" [:int64] :int64))
+(def ^:private sc-str-len (cfn "sc_str_len" [:int64] :int64))
+(def ^:private sc-tail-sum (cfn "sc_tail_sum" [:int64] :int64))
+(def ^:private sc-root-sum (cfn "sc_root_sum" [:int64] :int64))
 
 ;; One export per shape that may cross C.
 
@@ -270,41 +275,6 @@
   (is (= want (f)) label))
 
 ;; ------------------------------------------------------------------
-;; Thread kinds. Each helper runs `f` on its thread and rethrows a failure in
-;; the test thread, so a broken value-only export is an assertion error rather
-;; than a hang.
-
-(defn- on-platform [f]
-  (let [p (promise)
-        t (Thread. (reify Runnable
-                     (run [_]
-                       (deliver p (try {:ok (f)} (catch Throwable e {:err e}))))))]
-    (.start t)
-    (.join t)
-    (let [{:keys [ok err]} @p]
-      (if err (throw err) ok))))
-
-(defn- on-virtual [f]
-  (let [p (promise)
-        t (-> (Thread/ofVirtual)
-              (.start (reify Runnable
-                        (run [_]
-                          (deliver p (try {:ok (f)} (catch Throwable e {:err e})))))))]
-    (.join t)
-    (let [{:keys [ok err]} @p]
-      (if err (throw err) ok))))
-
-(defn- on-go [f]
-  (let [c (async/chan 1)]
-    (async/go
-      (async/>! c (try {:ok (f)} (catch Throwable e {:err e}))))
-    (let [[v port] (async/alts!! [c (async/timeout 10000)])]
-      (if (= port c)
-        (let [{:keys [ok err]} v]
-          (if err (throw err) ok))
-        (throw (ex-info "core.async go call timed out" {}))))))
-
-;; ------------------------------------------------------------------
 ;; Host-thread initialization probes. goose_init takes effect once per
 ;; process and binds the runtime to the calling thread, so each probe runs in
 ;; a fresh babashka: the suite's own process initialized on the test thread.
@@ -392,15 +362,27 @@
      (println :main (stack 5))))
 
 ;; ------------------------------------------------------------------
-;; Off-thread fault probes: a native SIGSEGV aborts the process, so each one
-;; runs in a fresh babashka and the parent asserts the crash.
+;; Off-thread probes. In a program that starts threads, a call on a thread
+;; other than the goose_init one is a runtime error (reference §24, spec
+;; §7.11). The refusal ends the process, so each probe runs in a fresh
+;; babashka and the parent asserts the exit and goose's message.
 
-(def ^:private fault-form
+(def ^:private slice-probe
+  (str "(with-open [a (ffi/confined-arena)]"
+       " (let [base (ffi/alloc a 40)]"
+       "   (doseq [[i v] (map-indexed vector [1 2 3 4 5])]"
+       "     (ffi/write base :int64 v (* 8 i)))"
+       "   (probe-fn {:data base :len 5})))"))
+
+(defn- probe-form [kind c-name argtypes call-body]
   (str "(do (require '[babashka.ffi :as ffi] '[clojure.core.async :as a])"
        " (def lib (ffi/load-library {:mac \"../gs/libexport_abi.dylib\""
        " :linux \"../gs/libexport_abi.so\"}))"
-       " ((ffi/cfn lib \"goose_init\" [:int :pointer] :void) 0 ffi/null)"
-       " (def call (fn [] ((ffi/cfn lib \"%s\" [:int64] :int64) %d)))"
+       " (def init (ffi/cfn lib \"goose_init\" [:int :pointer] :void))"
+       " (def probe-fn (ffi/cfn lib " (pr-str c-name) " "
+       (pr-str (vec argtypes)) " :int64))"
+       " (init 0 ffi/null)"
+       " (defn call [] " call-body ")"
        " (defn attempt [f] (try (f) (catch Throwable e e)))"
        " (defn on-platform [f]"
        "   (let [p (promise)"
@@ -411,7 +393,7 @@
        "         t (-> (Thread/ofVirtual)"
        "               (.start (reify Runnable (run [_] (deliver p (attempt f))))))]"
        "     (.join t) (deref p 10000 :timeout)))"
-       " (println :probe (case \"%s\""
+       " (println :probe (case " (pr-str kind)
        "   \"future\" (deref (future (attempt call)) 10000 :timeout)"
        "   \"platform\" (on-platform call)"
        "   \"virtual\" (on-virtual call)"
@@ -419,8 +401,12 @@
        "               [v port] (a/alts!! [c (a/timeout 10000)])]"
        "          (if (= port c) v :timeout))))))"))
 
-(defn- fault-probe [kind c-name arg]
-  (sh "bb" "-e" (format fault-form c-name arg kind)))
+(defn- check-off-thread-refusal [label kind c-name argtypes call-body]
+  (let [{:keys [exit out]} (sh "bb" "-e" (probe-form kind c-name argtypes call-body))]
+    (is (not (zero? exit))
+        (str label " on a " kind " thread should abort, exit " exit ": " out))
+    (is (boolean (re-find #"must be called on the thread the program started on" out))
+        (str label " on a " kind " thread: " out))))
 
 ;; ------------------------------------------------------------------
 ;; nREPL end-to-end helpers.
@@ -430,7 +416,7 @@
     (.getLocalPort s)))
 
 (defn- port-open? [port]
-  (try (with-open [s (java.net.Socket. "127.0.0.1" (int port))] true)
+  (try (with-open [_ (java.net.Socket. "127.0.0.1" (int port))] true)
        (catch Exception _ false)))
 
 (defn- wait-for-port [port timeout-ms]
@@ -648,30 +634,43 @@
                 (ffi/write buf shape-layout (shape-make 3.0 4.0))
                 (read-shape buf))))))
 
+(def ^:private off-thread-cases
+  [["sc_add" [:int64 :int64] "(probe-fn 2 3)"]
+   ["sc_fib" [:int64] "(probe-fn 30)"]
+   ["sc_fixed_array" [:int64] "(probe-fn 1)"]
+   ["sc_sum_slice" [slice-layout] slice-probe]
+   ["sc_sum_stack" [:int64] "(probe-fn 5)"]
+   ["sc_thread_double" [:int64] "(probe-fn 21)"]
+   ["sc_sum_shrink" [:int64] "(probe-fn 5)"]
+   ["sc_str_len" [:int64] "(probe-fn 5)"]
+   ["sc_tail_sum" [:int64] "(probe-fn 5)"]
+   ["sc_root_sum" [:int64] "(probe-fn 5)"]])
+
 (deftest thread-ownership
-  (testing "value-only exports work from futures"
-    (check "add" 5 #(deref (future (sc-add 2 3))))
-    (check "fib" 832040 #(deref (future (sc-fib 30))))
-    (check "fixed-size array" 136 #(deref (future (sc-fixed-array 1))))
-    (check "caller's slice" 15 #(deref (future (sc-sum [1 2 3 4 5]))))
-    (is (every? #{832040}
-                (map deref
-                     (mapv (fn [_] (future (sc-fib 30))) (range 20))))
-        "20 concurrent futures"))
-  (testing "value-only exports work on platform, virtual and go threads"
-    (doseq [[label run] [["platform" on-platform]
-                         ["virtual" on-virtual]
-                         ["go" on-go]]]
-      (check (str label " add") 5 #(run (fn [] (sc-add 2 3))))
-      (check (str label " fib") 6765 #(run (fn [] (sc-fib 20))))
-      (check (str label " caller's slice") 6 #(run (fn [] (sc-sum [1 2 3]))))))
-  (testing "a go block runs off the init thread"
-    (is (not= (Thread/currentThread) (on-go #(Thread/currentThread)))))
-  (testing "goose worker threads and host threads coexist"
-    (let [host (mapv (fn [_] (future (sc-fib 20))) (range 10))
-          goose (mapv (fn [_] (sc-in-worker 21)) (range 10))]
-      (is (every? #{6765} (map deref host)))
-      (is (every? #{42} goose))))
+  (testing "value-only exports work on the init thread"
+    (check "add" 5 #(sc-add 2 3))
+    (check "fib" 832040 #(sc-fib 30))
+    (check "fixed-size array" 136 #(sc-fixed-array 1))
+    (check "caller's slice" 15 #(sc-sum [1 2 3 4 5]))
+    (is (every? #{832040} (map (fn [_] (sc-fib 30)) (range 20)))
+        "20 repeated calls"))
+  (testing "local resizable types work on the init thread"
+    (check "grow-shrink drain" 20 #(sc-sum-shrink 5))
+    (check "string builder len" 3 #(sc-str-len 5))
+    (check "string builder len 2-digit" 4 #(sc-str-len 42))
+    (check "resizable-tail struct" 10 #(sc-tail-sum 5))
+    (check "local root owner" 15 #(sc-root-sum 5)))
+  (testing "every export aborts off the init thread"
+    (doseq [[c-name argtypes call-body] off-thread-cases]
+      (check-off-thread-refusal c-name "platform" c-name argtypes call-body)))
+  (testing "the thread kind does not change the refusal"
+    (doseq [kind ["future" "platform" "virtual" "go"]
+            [c-name argtypes call-body]
+            [["sc_add" [:int64 :int64] "(probe-fn 2 3)"]
+             ["sc_sum_stack" [:int64] "(probe-fn 5)"]
+             ["sc_thread_double" [:int64] "(probe-fn 21)"]]]
+      (check-off-thread-refusal (str c-name " on " kind)
+                                kind c-name argtypes call-body)))
   (testing "goose worker results cross a core.async channel"
     ;; Only the init thread may spawn goose workers, so the init thread makes
     ;; the calls and the channel carries the values. The go block on the other
@@ -696,13 +695,6 @@
     (let [c (async/chan 1)]
       (async/>!! c (sc-worker-fail 5))
       (is (= -1 (async/<!! c)))))
-  (testing "the runtime heap and goose threads fault off the init thread"
-    (doseq [kind ["future" "platform" "virtual" "go"]
-            [c-name arg] [["sc_sum_stack" 5] ["sc_thread_double" 21]]]
-      (let [{:keys [exit out]} (fault-probe kind c-name arg)]
-        (is (not (zero? exit))
-            (str c-name " on a " kind " thread should abort, exit " exit ": " out))
-        (is (boolean (re-find #"(?i)segfault" out)) out))))
   (testing "the init thread still works"
     (check "heap" 10 #(sc-sum-stack 5))
     (check "worker" 42 #(sc-in-worker 21))
@@ -720,8 +712,8 @@
       (is (boolean (re-find #":owner \[6765 10 42\]" out)) out)))
   (testing "initializing elsewhere does not give another thread access"
     (let [{:keys [exit out]} (sh "bb" "-e" (pr-str foreign-init-form))]
-      (is (not (zero? exit)) (str "main thread should fault, exit " exit ": " out))
-      (is (boolean (re-find #"(?i)segfault" out)) out))))
+      (is (not (zero? exit)) (str "main thread should be refused, exit " exit ": " out))
+      (is (boolean (re-find #"must be called on the thread the program started on" out)) out))))
 
 (deftest boundary-rejections
   (let [path "/tmp/export-abi-reject.goose"
@@ -746,6 +738,8 @@
     (reject "export \"x\" fn f(a: i32[>..<]) -> i64 { return a.len; }" msg)
     (reject "export \"x\" fn f(out: u8[>..]&) { out.push(65); }"
             "no public C representation")
+    (reject "export \"c_twice\" fn twice(n: i64) -> i64 { return n * 2; }\nextern fn c_twice(n: i64) -> i64 = \"c_twice\";\nfn main() { print(c_twice(2)); }"
+            "is the C symbol of export fn twice")
     (accept "export \"x\" fn f(a: i32[..8]) -> i64 { return a.len; }")
     (accept "export \"x\" fn f(a: const i32[:]) -> i64 { return a.len; }")))
 
