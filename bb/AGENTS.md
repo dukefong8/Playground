@@ -51,10 +51,10 @@ report to the user that they need to fix the delimiter error manually.
 
 - To **evaluate clojure expressions** via `brepl`
 
-`brepl` tries ports in order: `.nrepl-port` file, then 9999 (clojure default), then 1666 (bb server). Always prefer `brepl` without `-p` unless targeting a specific REPL.
+`brepl` resolves its port in order: `-p` flag, then `.nrepl-port`, then `BREPL_PORT`, then a scan for a running Clojure/JVM/bb nREPL rooted at the current directory. Always prefer `brepl` without `-p` unless targeting a specific REPL.
 
 ```bash
-# auto-detect port (tries .nrepl-port → 9999 → 3333)
+# auto-detect port (.nrepl-port → BREPL_PORT → process scan)
 brepl '(println "hello")'
 
 # send to browser nrepl (always explicit)

@@ -20,21 +20,23 @@ Babashka is a fast-starting Clojure interpreter for scripting, powered by SCI. I
 
 Before writing or planning Babashka code, get a live bb REPL. It is the difference between verifying and guessing, and it applies to planning and reviewing too — probing `fs/glob` semantics, a `diff` exit code, or JSON shapes while you plan is cheaper than discovering the answer in the implementer's third iteration.
 
-Drive a bb nREPL with `bb repl --connect`. The `bb nrepl-server` command writes `.nrepl-port`, so `bb repl --connect` without an address finds it. Pass `[addr]` to override; the built-in server defaults to port 1667. For scripted work, use `-e <expr>` or a trailing file path, both of which run on the server and exit. Use stdin for multiple forms:
+Prefer `brepl` for evaluation; fall back to `bb repl --connect` when brepl is unavailable. `clojure -M:attach` is only for an interactive REPL on a JVM server, and only when requested. Non-interactive evaluation ALWAYS uses a quoted heredoc on stdin (`<<'EOF'`): never `-e`, positional expressions, or `(load-file ...)` wrappers. One invocation is one heredoc containing every form, because session state does not survive between calls (below); every run evaluates server-side and exits. No exceptions for one-liners: a single form still goes in a heredoc, and omitting `-p` lets discovery work (table below). Violating the letter of this gate is violating its spirit: there is no "quick one-liner" exception. `brepl` is never an interactive REPL - it evaluates its input and exits. Interactive means `clojure -M:attach` on a JVM server (when requested) or `bb repl --connect` typed into directly in a pane. Use stdin for multiple forms:
 
 ```bash
 bb nrepl-server 7888 &          # or a project task: bb nrepl [port]
 
-bb repl --connect 7888 <<'EOF'
+brepl <<'EOF'
 (require '[babashka.fs :as fs] :reload)
 (fs/glob "." "**.clj")
 EOF
 
-bb repl --connect 7888 -e '(fs/exists? ".")'
-bb repl --connect 7888 probe.clj
+# Fallback, when brepl is not installed - same heredoc discipline:
+bb repl --connect 7888 <<'EOF'
+(fs/glob "." "**.clj")
+EOF
 ```
 
-Stdin evaluates each form in turn and prints its value with the banner and prompt. For one-shot evaluation use `-e` or a file path; both run on the server and exit. Verified on Babashka v1.13.232.
+Stdin evaluates each form in turn and prints its value; all of it runs on the server and exits. Check exit codes: `brepl` returns 2 for evaluation errors, 1 for argument/connection failures. Verified on Babashka v1.13.232 and brepl 2.8.0.
 
 Worth having as a task in any project of size, so nobody has to remember the port:
 
@@ -47,26 +49,19 @@ nrepl {:doc "Start a bb nREPL server: bb nrepl [port] (default 7888)"
 
 One more trap: a server started **before** you changed `:paths` will not see the new module — the classpath is fixed at startup, and the symptom (`Unable to resolve symbol`) reads like a broken module rather than a stale server. Restart it. The same holds for an alias that adds a path (`-M:repl:test-private`): a namespace the alias would have supplied does not exist to a server that launched without it, and `require` cannot find what the server does not have.
 
-**Which client.** `bb repl --connect` is a pipe; `clojure -M:attach <port>` is a terminal. Both are pure clients — they evaluate server-side, clone their own session, and render nothing in another client's scrollback — so against a JVM server the reach is identical and only the driver differs.
+**Which client.** Preference order: `brepl`, then `bb repl --connect`. `clojure -M:attach` only for an interactive REPL, and only when requested. All are pure clients: they evaluate server-side, clone their own session, and render nothing in another client's scrollback, so against any server the reach is identical and only the driver differs.
 
-| Reach for `bb repl --connect` | Reach for `clojure -M:attach` |
-|---|---|
-| No TTY: an agent, a script, CI | A human at a keyboard |
-| Batching forms and reading values back | Exploring: try a form, react, try the next |
-| Repeated eval — bb starts in milliseconds, attach pays JVM startup every call | Line editing, history, highlighting, the prompt's timing and heap readout |
-| Output you will pipe through `jq` or `grep` | Output you will read |
-| The target is not a JVM (browser scittle nREPL, below) | You want the user's own client config and conventions |
+| Reach for `brepl` (default) | Reach for `bb repl --connect` (fallback) | Reach for `clojure -M:attach` (interactive only, when requested) |
+|---|---|---|
+| Agent, script, CI evaluation | brepl unavailable on the machine | A human explicitly wants an interactive JVM REPL |
+| Quoted heredoc stdin, always: one invocation = one heredoc with every form | Same heredoc discipline | Exploring at the keyboard: try a form, react, try the next; piped stdin exists but never batch with it |
+| Port discovery: `-p`, else `.nrepl-port`, else `BREPL_PORT`, else a scan for a running Clojure/JVM/bb nREPL rooted at the cwd (for `-f`, searches upward from the file's directory) | Reads `.nrepl-port` with no address; pass `[addr]` to override | Line editing, history, highlighting, the prompt's timing and heap readout |
+| `brepl balance <file>` for brackets (detail below) | An interactive session in a pane, typed into directly | The user's own client config and conventions |
+| | Target is not a JVM (browser scittle nREPL, below) | |
 
-`clojure -M:attach` takes piped stdin too, so it is scriptable — but you pay the JVM and get ANSI decoration to strip, so batch work rarely justifies it.
+The one exception to the heredoc rule is `brepl -f <file>` for loading an existing file as-is. It sends `load-file`, not the file contents, so the file must be reachable at that path on the server; prefer an absolute path accessible to both sides. Manual bracket repair: use `brepl balance` only when an error or inspection shows unbalanced delimiters, preview with `--dry-run`, and review the diff. A hook reporting a repair is evidence; silence is not proof that hooks are installed or evaluation succeeded - check hook status and results separately.
 
-**`brepl` is a third client**, worth knowing when the other two are awkward. It is a standalone binary (lichtstein/brepl) that evaluates what it is given with no connect step: a positional arg, `-e <expr>`, or a quoted heredoc on stdin — the same stdin discipline as above. Two capabilities the others lack:
-
-- **Port discovery.** `-p <port>`, else `.nrepl-port`, else `BREPL_PORT`, else a scan for a running Clojure/bb nREPL rooted at the current directory. `bb repl --connect` also reads `.nrepl-port` when called without an address. `brepl` adds `BREPL_PORT` and a scan for a matching running server.
-- **`brepl balance <file> [--dry-run]`** repairs unbalanced brackets and parens — the recovery move for a file too broken to load into the REPL at all.
-
-`brepl -f <file>` loads a whole file, resolving the port by searching upward from *the file's* directory rather than the cwd — the right behavior when the file lives in a different project than the one you are standing in.
-
-**Session state does not survive between `bb repl --connect` invocations.** Every call clones a fresh session, so `in-ns`, dynamic `binding`, and `*1`/`*e` are gone by the next call. JVM-global state is not: loaded namespaces, `def`s, and namespace aliases persist, which is why a second heredoc finds a namespace already loaded and its `require` a no-op. For continuity, send everything in one heredoc or stay in one attach session.
+**Session state does not survive between one-shot invocations.** Each `brepl` heredoc run and each `bb repl --connect` heredoc call clones a fresh session, so `in-ns`, dynamic `binding`, and `*1`/`*e` are gone by the next call. Server-global state is not: loaded namespaces, `def`s, and namespace aliases persist, which is why a second heredoc finds a namespace already loaded and its `require` a no-op. Forms that must share session state belong in one invocation or one interactive session.
 
 **No client's output appears in another client's scrollback.** When a human is watching a separate terminal and needs to *see* the work, evaluating against that terminal's server puts nothing on its screen — typing into it is a different channel.
 
@@ -463,7 +458,7 @@ bb -Sdeps '{:deps {io.github.babashka/sci.nrepl {:mvn/version "0.0.2"}}}' \
    -e "(require '[sci.nrepl.browser-server :as b]) (b/start! {:nrepl-port 3339 :websocket-port 3340}) @(promise)"
 ```
 
-Then `bb repl --connect 3339` puts you in the page's SCI env; the page needs a port var plus `scittle.nrepl.js` loaded after `scittle.js`.
+Then `brepl -p 3339` (fallback: `bb repl --connect 3339`) puts you in the page's SCI env; the page needs a port var plus `scittle.nrepl.js` loaded after `scittle.js`.
 
 Pass the port explicitly. The browser env and the project's own bb nREPL are different targets, and `js/…` only resolves in the former. Same stdin discipline as above; note that `-f` sends `load-file`, which browser SCI cannot resolve.
 
@@ -502,10 +497,14 @@ See [references/scittle-nrepl.md](references/scittle-nrepl.md) for the page snip
 | Assuming `**` and `*` are the same in globs | `**` is recursive, `*` is one level |
 | `**/*.ext` expecting root-level matches | `**/*.ext` skips root; use `**.ext` |
 | Expecting `fs/glob` to see dotfiles | It skips them by default; `{:hidden true}`, and `fs/list-dir` disagrees |
-| Expecting session state to survive between `bb repl --connect` calls | Each call clones a fresh session: namespaces, vars and aliases persist, `in-ns`/`binding`/`*1` do not |
-| Reaching for `clojure -M:attach` to batch forms | `bb repl --connect` starts in ms and pipes clean output; attach pays a JVM and ANSI to strip |
+| Expecting session state to survive between one-shot heredoc calls | Each call clones a fresh session: namespaces, vars and aliases persist, `in-ns`/`binding`/`*1` do not |
+| Evaluating via `-e`, positional args, or `(load-file ...)` with a non-interactive client | Quoted heredoc on stdin, always (`<<'EOF'`); one heredoc per invocation with every form in it; no one-liner exception |
+| Using brepl as an interactive REPL | brepl is one-shot (evaluates input, then exits); interactive JVM REPL is `clojure -M:attach` when requested, `bb repl --connect` in a pane for bb servers |
+| Passing `-p` when discovery would find the server | Omit `-p`: `.nrepl-port`, then `BREPL_PORT`, then scan; `-p` only to target a specific REPL or work outside its root |
+| Reaching for `clojure -M:attach` to batch forms | `brepl` first, `bb repl --connect` fallback; attach is interactive-only, when requested |
+| Defaulting to `bb repl --connect` when brepl is available | brepl first: heredoc discipline, port discovery (`BREPL_PORT`, scan), `balance`; `bb repl --connect` is the fallback |
 | Assuming a form sent to a terminal's nREPL server shows up on that terminal | Responses route to the requesting connection; typing into the terminal is a separate channel |
-| Assuming `bb repl --connect -e` or a file argument is ignored | Current bb evaluates both on the server and exits; use stdin for multiple forms or interactive input |
+| Assuming `bb repl --connect -e` or a file argument is ignored | Current bb evaluates both on the server and exits; still send non-interactive evaluation as a heredoc (see REPL gate) |
 | Expecting `bb repl --connect` to require an explicit port | With no address it reads `.nrepl-port`; pass `[addr]` to override |
 | Putting `:override-builtin true` at bb.edn top level | Put it inside the task map to suppress the warning |
 
