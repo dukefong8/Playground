@@ -176,7 +176,27 @@ webBehaviorTests name mkApp prefix = withResource acquirePool releasePool \getPo
       assertBodyContains "Double-click to edit, Enter to add" resp
       assertBodyContains "I feel lucky today" resp
       assertBodyContains ("hx-post=\"" <> LBS.fromStrict prefix <> "/todos/generate\"") resp
+      assertBodyContains ("hx-post=\"" <> LBS.fromStrict prefix <> "/todos/toggle-all\"") resp
       assertBodyContains "type=\"button\"" resp
+  , testWai (mkApp getPool) "POST /todos/toggle-all toggles every todo" do
+      pool <- liftIO getPool
+      _ <- liftIO $ runDb pool truncateTodosSession
+      _ <- postForm (prefix <> "/todos") "title=Task+A"
+      _ <- postForm (prefix <> "/todos") "title=Task+B"
+      -- Not all complete: toggle-all marks both complete.
+      respToggleOn <- postForm (prefix <> "/todos/toggle-all") ""
+      assertStatus 200 respToggleOn
+      _ <- postForm (prefix <> "/todos/clear") ""
+      respEmpty <- Test.get (prefix <> "/todos/list")
+      assertBodyDoesNotContain "Task A" respEmpty
+      assertBodyDoesNotContain "Task B" respEmpty
+      -- All complete: toggle-all marks the single todo active again.
+      _ <- postForm (prefix <> "/todos") "title=Task+C"
+      _ <- postForm (prefix <> "/todos/toggle-all") ""
+      _ <- postForm (prefix <> "/todos/toggle-all") ""
+      _ <- postForm (prefix <> "/todos/clear") ""
+      respRemaining <- Test.get (prefix <> "/todos/list")
+      assertBodyContains "Task C" respRemaining
   , testWai (mkApp getPool) "POST /todos/generate inserts generated titles" do
       pool <- liftIO getPool
       liftIO (Grace.setRunner (\_ _ -> pure (Right ["Buy milk", "Write plan", "Pack lunch"])))

@@ -30,6 +30,7 @@ data TodoRoute
   | TodoListAction
   | AddTodoAction
   | ClearTodosAction
+  | ToggleAllTodosAction
   | ToggleTodoAction { todoId :: Integer }
   | DeleteTodoAction { todoId :: Integer }
   | EditTodoAction { todoId :: Integer }
@@ -48,6 +49,7 @@ GET /app/todos                    TodosPageAction
 GET /app/todos/list               TodoListAction
 POST /app/todos                   AddTodoAction
 POST /app/todos/clear             ClearTodosAction
+POST /app/todos/toggle-all        ToggleAllTodosAction
 PATCH /app/todos/{todoId}         ToggleTodoAction { todoId = #todoId }
 DELETE /app/todos/{todoId}        DeleteTodoAction { todoId = #todoId }
 GET /app/todos/{todoId}/edit      EditTodoAction { todoId = #todoId }
@@ -72,6 +74,8 @@ dispatchTodo pool AddTodoAction req respond =
   withParsedBody req (addTodo pool) (todoMutationViewHtml ihpLinks) respond
 dispatchTodo pool ClearTodosAction req respond =
   runView (todoMutationViewHtml ihpLinks) (clearCompleted pool) req respond
+dispatchTodo pool ToggleAllTodosAction req respond =
+  runView (todoMutationViewHtml ihpLinks) (toggleAllTodos pool) req respond
 dispatchTodo pool (ToggleTodoAction rawId) req respond =
   runView (todoMutationViewHtml ihpLinks) (toggleTodo pool (toTodoId rawId)) req respond
 dispatchTodo pool (DeleteTodoAction rawId) _req respond =

@@ -29,7 +29,7 @@ import Servant hiding (respond)
 import Servant.API.Generic
 import Servant.API.Raw (RawM)
 import Servant.Server.Generic
-import Servant.Server.Internal.Handler (data MkHandler)
+import Servant.Server.Internal.Handler (pattern MkHandler)
 
 import Home.Route (notFoundResponse)
 import Htmx.Prelude (HTML, Html, IsHtmxRequest)
@@ -47,16 +47,17 @@ servantLinks = todoLinks "/servant"
 type Hx = Header "HX-Request" IsHtmxRequest
 
 data TodoApi mode = TodoApi
-  { todosPage      :: mode :- "servant" :> "todos" :> Hx :> Get '[HTML] (Html ())
-  , todoList       :: mode :- "servant" :> "todos" :> "list" :> Hx :> Get '[HTML] (Html ())
-  , addTodo_       :: mode :- "servant" :> "todos" :> Hx :> ReqBody '[FormUrlEncoded] AddTodoRequest :> Post '[HTML] (Html ())
-  , clearTodos     :: mode :- "servant" :> "todos" :> "clear" :> Hx :> Post '[HTML] (Html ())
-  , generateTodos_ :: mode :- "servant" :> "todos" :> "generate" :> Hx :> ReqBody '[FormUrlEncoded] GenerateTodosRequest :> Post '[HTML] (Html ())
-  , todoItem       :: mode :- "servant" :> "todos" :> Capture "id" Integer :> NamedRoutes TodoItemApi
+  { todosPage       :: mode :- "servant" :> "todos" :> Hx :> Get '[HTML] (Html ())
+  , todoList        :: mode :- "servant" :> "todos" :> "list" :> Hx :> Get '[HTML] (Html ())
+  , addTodo_        :: mode :- "servant" :> "todos" :> Hx :> ReqBody '[FormUrlEncoded] AddTodoRequest :> Post '[HTML] (Html ())
+  , clearTodos      :: mode :- "servant" :> "todos" :> "clear" :> Hx :> Post '[HTML] (Html ())
+  , toggleAllTodos_ :: mode :- "servant" :> "todos" :> "toggle-all" :> Hx :> Post '[HTML] (Html ())
+  , generateTodos_  :: mode :- "servant" :> "todos" :> "generate" :> Hx :> ReqBody '[FormUrlEncoded] GenerateTodosRequest :> Post '[HTML] (Html ())
+  , todoItem        :: mode :- "servant" :> "todos" :> Capture "id" Integer :> NamedRoutes TodoItemApi
   -- Last: anything unmatched under /servant is a 404 page, exactly like the
   -- ihp-router fallback. No HX-Request requirement here: unknown paths 404
   -- regardless of headers, and RawM answers any method the same way.
-  , notFound_      :: mode :- "servant" :> CaptureAll "path" Text :> RawM
+  , notFound_       :: mode :- "servant" :> CaptureAll "path" Text :> RawM
   } deriving stock Generic
 
 data TodoItemApi mode = TodoItemApi
@@ -79,6 +80,8 @@ todoServer pool = TodoApi
       todoMutationViewHtml servantLinks <$> runRouteHandlerServant (addTodo pool body)
   , clearTodos = \_hxReq ->
       todoMutationViewHtml servantLinks <$> runRouteHandlerServant (clearCompleted pool)
+  , toggleAllTodos_ = \_hxReq ->
+      todoMutationViewHtml servantLinks <$> runRouteHandlerServant (toggleAllTodos pool)
   , generateTodos_ = \_hxReq body ->
       todoMutationViewHtml servantLinks <$> runRouteHandlerServant (generateTodos pool body)
   , todoItem = todoItemServer pool

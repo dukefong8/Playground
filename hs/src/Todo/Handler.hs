@@ -8,6 +8,7 @@ module Todo.Handler
   , getTodoListPartial
   , addTodo
   , toggleTodo
+  , toggleAllTodos
   , deleteTodo
   , clearCompleted
   , editTodoForm
@@ -94,6 +95,16 @@ toggleTodo pool todoId = do
   items <- runDbOr500 pool getTodosSession
   logInfo $ "DB toggle todos=" <> T.show items
   pure $ mutationView TodoToggled items Nothing
+
+toggleAllTodos :: HasCallStack => Pool -> RouteHandler TodoMutationView
+toggleAllTodos pool = do
+  logInfo "POST /todos/toggle-all"
+  items <- runDbOr500 pool getTodosSession
+  let allCompleted = not (null items) && all (.completed) items
+  runDbOr500 pool (setAllTodosCompletedSession (not allCompleted))
+  refreshed <- runDbOr500 pool getTodosSession
+  logInfo $ "DB toggle-all allCompleted=" <> T.show allCompleted <> " todos=" <> T.show refreshed
+  pure $ mutationView TodoToggled refreshed Nothing
 
 deleteTodo :: HasCallStack => Pool -> TodoId -> RouteHandler TodoMutationView
 deleteTodo pool todoId = do

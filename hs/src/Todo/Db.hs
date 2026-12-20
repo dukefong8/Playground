@@ -7,6 +7,7 @@ module Todo.Db
   , getTodoByTitleSession
   , getTodoByTitleExceptSession
   , toggleTodoSession
+  , setAllTodosCompletedSession
   , deleteTodoSession
   , clearCompletedSession
   , getTodoSession
@@ -45,6 +46,11 @@ getTodoByTitleExceptSession todoId title' = sqlQueryTypedSession [typedSql|
 toggleTodoSession :: TodoId -> Session ()
 toggleTodoSession todoId = void $ sqlExecTypedSession [typedSql|
   update todos set completed = not completed where id = ${toRowId todoId}
+|]
+
+setAllTodosCompletedSession :: Bool -> Session ()
+setAllTodosCompletedSession completed' = void $ sqlExecTypedSession [typedSql|
+  update todos set completed = ${completed'}
 |]
 
 deleteTodoSession :: TodoId -> Session ()

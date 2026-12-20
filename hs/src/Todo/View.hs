@@ -28,11 +28,12 @@ import Todo.Type
 -- | URL construction for todo views, parameterized over the mount prefix so
 -- the ihp-router (/app) and servant (/servant) stacks share every view.
 data TodoLinks = TodoLinks
-  { linkTodos    :: Text
-  , linkGenerate :: Text
-  , linkClear    :: Text
-  , linkItem     :: Int64 -> Text
-  , linkEdit     :: Int64 -> Text
+  { linkTodos     :: Text
+  , linkGenerate  :: Text
+  , linkClear     :: Text
+  , linkToggleAll :: Text
+  , linkItem      :: Int64 -> Text
+  , linkEdit      :: Int64 -> Text
   }
 
 todoLinks :: Text -> TodoLinks
@@ -40,6 +41,7 @@ todoLinks prefix = TodoLinks
   { linkTodos = prefix <> "/todos"
   , linkGenerate = prefix <> "/todos/generate"
   , linkClear = prefix <> "/todos/clear"
+  , linkToggleAll = prefix <> "/todos/toggle-all"
   , linkItem = \todoId -> prefix <> "/todos/" <> show todoId
   , linkEdit = \todoId -> prefix <> "/todos/" <> show todoId <> "/edit"
   }
@@ -321,6 +323,9 @@ todoListSectionWithOptions links items highlightedTodoId oob editingTodoId editi
             class="toggle-all"
             type="checkbox"
             checked
+            hx-post={links.linkToggleAll}
+            hx-target="#todo-list"
+            hx-swap={listSwap}
           >
         |]
       | otherwise = [hsx|
@@ -328,6 +333,9 @@ todoListSectionWithOptions links items highlightedTodoId oob editingTodoId editi
             id="toggle-all"
             class="toggle-all"
             type="checkbox"
+            hx-post={links.linkToggleAll}
+            hx-target="#todo-list"
+            hx-swap={listSwap}
           >
         |]
     todoRow :: Todo -> Html ()
