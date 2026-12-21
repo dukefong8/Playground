@@ -1,11 +1,13 @@
 (ns goose.minecraft-test
-  (:require [babashka.ffi :as ffi]
+  (:require [babashka.classpath :as cp]
+            [babashka.ffi :as ffi]
             [babashka.filewatcher :as fw]
             [babashka.process :as p]
             [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [goose.minecraft :as mc]))
+            [goose.minecraft :as mc]
+            [goose.minecraft.repl :as repl]))
 
 (deftest validate-opts
   (testing "defaults and accepted options"
@@ -681,6 +683,124 @@
           (is (false? (watching?)))))
       (finally
         (stop!)))))
+
+(deftest reload-before-watch-loads-prior-edits
+  (let [dir "target/mc_reload_before_watch"
+        dir-file (java.io.File. dir)
+        fixture (str dir "/src/tnc/reload_probe.clj")
+        script (str dir "/run.clj")]
+    (try
+      (delete-tree! dir-file)
+      (.mkdirs (java.io.File. (str dir "/src/tnc")))
+      (spit fixture "(ns tnc.reload-probe)\n(defn version [] 1)\n")
+      (spit script
+            (str "(require '[goose.minecraft.repl :as repl])\n"
+                 "(require 'tnc.reload-probe)\n"
+                 "(spit \"src/tnc/reload_probe.clj\"\n"
+                 "      (str \"(ns tnc.reload-probe)\" (char 10)\n"
+                 "           \"(defn version [] 2)\" (char 10)))\n"
+                 "(Thread/sleep 20)\n"
+                 "(println :before (tnc.reload-probe/version))\n"
+                 "(repl/reload!)\n"
+                 "(println :after (tnc.reload-probe/version))\n"))
+      (let [{:keys [exit out err]}
+            (sh dir ["bb" "-cp" (str "src" java.io.File/pathSeparator
+                                     (cp/get-classpath))
+                     "run.clj"])]
+        (is (zero? exit) (str "stderr: " err " stdout: " out))
+        (is (re-find #":before 1" out) (str "stdout: " out))
+        (is (re-find #":after 2" out) (str "stdout: " out)))
+      (finally
+        (delete-tree! dir-file)))))
+
+(deftest run-recovers-from-step-errors-and-keeps-pending-controls
+  (let [dir "target/mc_step_error_recovery"
+        dir-file (java.io.File. dir)
+        calls (atom 0)
+        seen (atom [])
+        states (atom [])
+        err (java.io.StringWriter.)]
+    (try
+      (delete-tree! dir-file)
+      (.mkdirs dir-file)
+      (with-redefs [mc/open-session (fn [_] :fake-session)
+                    mc/close-session! (fn [_] nil)
+                    mc/step! (fn [_ controls]
+                               (swap! seen conj controls)
+                               (let [n (swap! calls inc)]
+                                 (swap! states conj (repl/state))
+                                 (cond
+                                   (= n 1)
+                                   (do (repl/send! {:pressed #{:f5}})
+                                       {:frame 1 :flags {:running true}})
+                                   (<= n 3)
+                                   (throw (ex-info "boom" {:error :boom}))
+                                   :else
+                                   {:frame n :flags {:running false}})))]
+        (binding [*err* err]
+          (let [final (repl/run! {:reload-dirs [dir] :reload-output :quiet})]
+            (is (= {:frame 4 :flags {:running false}} final))
+            (is (= 1 (:frame (nth @states 2))))
+            (is (true? (:save-pressed (nth @seen 3))))
+            (is (nil? (repl/last-error)))
+            (is (= 1 (count (re-seq #"minecraft step! failed" (str err))))))))
+      (finally
+        (delete-tree! dir-file)))))
+
+(deftest closed-session-ends-run-with-last-frame
+  (let [dir "target/mc_closed_session_exit"
+        dir-file (java.io.File. dir)
+        calls (atom 0)
+        closes (atom 0)]
+    (try
+      (delete-tree! dir-file)
+      (.mkdirs dir-file)
+      (with-redefs [mc/open-session (fn [_] :fake-session)
+                    mc/close-session! (fn [_] (swap! closes inc))
+                    mc/step! (fn [_ _]
+                               (if (= 1 (swap! calls inc))
+                                 {:frame 1 :flags {:running true}}
+                                 (throw (ex-info "session is closed"
+                                                 {:error :closed-session}))))]
+        (let [final (repl/run! {:reload-dirs [dir] :reload-output :quiet})]
+          (is (= 1 (:frame final)))
+          (is (false? (repl/running?)))
+          (is (nil? (repl/session)))
+          (is (false? (repl/watching?)))
+          (is (= 1 @closes))))
+      (finally
+        (delete-tree! dir-file)))))
+
+(deftest stop-closes-session-and-ends-the-loop
+  (let [dir "target/mc_stop_test"
+        dir-file (java.io.File. dir)
+        closed (atom false)
+        frames (atom 0)]
+    (try
+      (delete-tree! dir-file)
+      (.mkdirs dir-file)
+      (with-redefs [mc/open-session (fn [_] :fake-session)
+                    mc/close-session! (fn [_] (reset! closed true))
+                    mc/step! (fn [_ _]
+                               (when @closed
+                                 (throw (ex-info "session is closed"
+                                                 {:error :closed-session})))
+                               {:frame (swap! frames inc)
+                                :flags {:running true}})]
+        (let [stopper (future
+                        (loop [n 0]
+                          (when (and (zero? @frames) (< n 1000))
+                            (Thread/sleep 5)
+                            (recur (inc n))))
+                        (repl/stop!))
+              final (repl/run! {:reload-dirs [dir] :reload-output :quiet})]
+          (is (nil? (deref stopper 2000 :timeout)))
+          (is @closed)
+          (is (pos? (:frame final)))
+          (is (false? (repl/running?)))
+          (is (nil? (repl/session)))))
+      (finally
+        (delete-tree! dir-file)))))
 
 (deftest failed-library-load-releases-session-lock
   (let [dir "target/mc_preinit_lock"

@@ -23,6 +23,7 @@
 (defonce ^:private watcher (atom nil))
 (defonce ^:private live-session (atom nil))
 (defonce ^:private latest-state (atom nil))
+(defonce ^:private latest-error (atom nil))
 (defonce ^:private active? (atom false))
 (defonce ^:private main-tasks (LinkedBlockingQueue.))
 (defonce ^:private held-controls (atom nil))
@@ -68,14 +69,6 @@
 
 (defn- default-controls []
   ((normalize-controls*) nil))
-
-(defn- take-pending-controls! []
-  (loop []
-    (let [pending @pending-controls]
-      (cond
-        (nil? pending) nil
-        (compare-and-set! pending-controls pending nil) pending
-        :else (recur)))))
 
 (defn- main-thread?
   []
@@ -131,10 +124,41 @@
   []
   @latest-state)
 
+(defn last-error
+  "The last error thrown by a game step that the loop recovered from, or nil
+   after a successful step."
+  []
+  @latest-error)
+
+(defn- reload-config
+  [dirs output]
+  {:dirs (vec dirs)
+   :no-reload '#{goose.minecraft.runtime goose.minecraft.repl}
+   :no-unload '#{goose.minecraft}
+   :output output})
+
+;; clj-reload auto-inits without our protections; re-init at load time so the
+;; scan baseline predates edits and reload! works before watch!.
+(defonce ^:private reload-configured
+  (do (rr/init (reload-config ["src"] :quieter)) true))
+
+(defn- describe-error
+  "Message for t, falling back to its class because clj-reload's parse errors
+   throw a bare NullPointerException with no message."
+  [t]
+  (or (ex-message t) (str (class t))))
+
 (defn reload!
   "Reload changed namespaces in this process now with clj-reload."
   []
-  (rr/reload))
+  (try
+    (rr/reload)
+    (catch Throwable t
+      (if (some? (ex-message t))
+        (throw t)
+        (throw (ex-info "clj-reload failed to reload changed namespaces (see parse error above)"
+                        {:error :reload-failed}
+                        t))))))
 
 (defn stop-watch!
   "Stop this process's source watcher, if any. Returns nil."
@@ -149,15 +173,13 @@
    to [\"src\"]. goose.minecraft is reloaded on top of its live namespace so a
    running frame loop keeps its namespace/vars across reloads.
    goose.minecraft.runtime and this namespace stay loaded so an active
-   session survives reloads."
+   session survives reloads. Note: vars deleted from a reloaded namespace
+   are not removed (loaded on top) - they persist until restart."
   [{:keys [dirs output]
     :or {dirs ["src"] output :quieter}}]
   (stop-watch!)
   (let [dirs (vec dirs)]
-    (rr/init {:dirs dirs
-              :no-reload '#{goose.minecraft.runtime goose.minecraft.repl}
-              :no-unload '#{goose.minecraft}
-              :output output})
+    (rr/init (reload-config dirs output))
     (let [ready (promise)
           failure (atom nil)
           w (fw/watch
@@ -182,7 +204,7 @@
                          (rr/reload)
                          (catch Throwable t
                            (binding [*out* *err*]
-                             (println "clj-reload failed:" (ex-message t))))))))))
+                             (println "clj-reload failed:" (describe-error t))))))))))
              {:recursive true
               :delay-ms 50
               :await-write-finish {:stability-threshold 100
@@ -206,11 +228,42 @@
           (throw (ex-info "file watcher did not become ready within 5000ms"
                           {:error :watcher-timeout})))))))
 
+(defn- unrecoverable?
+  [t]
+  (or (instance? Error t)
+      (instance? InterruptedException t)
+      (= :wrong-thread (:error (ex-data t)))))
+
+(defn- report-step-error!
+  "Log t once per distinct class/message until the next successful frame."
+  [reported t]
+  (let [key [(class t) (ex-message t)]]
+    (when-not (contains? @reported key)
+      (swap! reported conj key)
+      (binding [*out* *err*]
+        (println "minecraft step! failed (continuing):" (describe-error t)
+                 (if-let [d (ex-data t)] (pr-str d) ""))
+        (let [pw (java.io.PrintWriter. *err*)]
+          (.printStackTrace t pw)
+          (.flush pw))))))
+
+(defn stop!
+  "Stop the running frame loop by closing its session on the main thread.
+   Returns nil."
+  []
+  (run-on-main!
+   (fn []
+     (when-let [s @live-session]
+       ((requiring-resolve 'goose.minecraft/close-session!) s))))
+  nil)
+
 (defn run!
   "Open a session with goose.minecraft/open-session, enable clj-reload, and
    run the frame loop on this thread until the window closes, :frames is
-   reached, or evaluation is interrupted. Keeps (state) updated each frame
-   and (running?) true while looping. Returns the final FrameState."
+   reached, stop! closes the session, or evaluation is interrupted. A
+   permanent step! failure (closed session, wrong thread) also ends the loop.
+   Keeps (state) updated each frame and (running?) true while looping.
+   Returns the final FrameState."
   [opts]
   (let [dirs (vec (or (:reload-dirs opts) ["src"]))
         output (or (:reload-output opts) :quieter)
@@ -224,18 +277,39 @@
       (reset! held-controls (default-controls))
       (reset! pending-controls nil)
       (reset! active? true)
-      (loop []
-        (drain-main-tasks!)
-        ;; Resolve each frame so edits reloaded into goose.minecraft take
-        ;; effect immediately in the running loop.
-        (let [step! (requiring-resolve 'goose.minecraft/step!)
-              controls (merge (or @held-controls (default-controls))
-                              (take-pending-controls!))
-              current (step! session controls)]
-          (reset! latest-state current)
-          (if (get-in current [:flags :running])
-            (recur)
-            current)))
+      (let [reported (atom #{})]
+        (loop []
+          (drain-main-tasks!)
+          ;; Resolve step! each frame so reloaded code runs immediately, and
+          ;; keep looping if step! throws so a fixed save resumes without
+          ;; losing the session/watcher/nREPL.
+          (let [result (try
+                         (let [step! (requiring-resolve 'goose.minecraft/step!)
+                               pending @pending-controls
+                               controls (merge (or @held-controls (default-controls))
+                                               pending)
+                               current (step! session controls)]
+                           (when pending
+                             (compare-and-set! pending-controls pending nil))
+                           (reset! reported #{})
+                           (reset! latest-error nil)
+                           (reset! latest-state current)
+                           current)
+                         (catch Throwable t
+                           (when (unrecoverable? t)
+                             (throw t))
+                           (if (= :closed-session (:error (ex-data t)))
+                             ::closed
+                             (do
+                               (reset! latest-error t)
+                               (report-step-error! reported t)
+                               (Thread/sleep 50)
+                               ::step-failed))))]
+            (cond
+              (identical? result ::step-failed) (recur)
+              (identical? result ::closed) @latest-state
+              (get-in result [:flags :running]) (recur)
+              :else result))))
       (finally
         (reset! active? false)
         (try
@@ -255,8 +329,8 @@
    \".nrepl-port\"; nil or false to skip writing the port file).
 
    Must be called on the main thread because the graphics window requires
-   it. Returns the final FrameState after the game stops and the nREPL
-   server is stopped."
+   it. Stop a running game with stop!. Returns the final FrameState after
+   the game stops and the nREPL server is stopped."
   [opts]
   (when-not (= "main" (.getName (Thread/currentThread)))
     (throw (ex-info
