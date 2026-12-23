@@ -66,8 +66,8 @@ Read DOM state:
 
 ```bash
 brepl -p 3339 <<'EOF'
-{:title js/document.title
- :count (.. js/document (querySelectorAll "#todo-list li") -length)}
+{:href js/location.href
+ :title js/document.title}
 EOF
 ```
 
@@ -75,10 +75,8 @@ Trigger user-visible behavior by driving the real element in the page instead of
 
 ```bash
 brepl -p 3339 <<'EOF'
-(let [input (.querySelector js/document "#todo-input")
-      form (.closest input "form")]
-  (set! (.-value input) "alpha")
-  (.requestSubmit form))
+(let [button (.querySelector js/document "button")]
+  (when button (.click button)))
 EOF
 ```
 
@@ -86,9 +84,9 @@ Attach listeners to the page to debug events:
 
 ```bash
 brepl -p 3339 <<'EOF'
-(.addEventListener js/document.body "htmx:beforeRequest"
+(.addEventListener js/document.body "click"
   (fn [evt]
-    (js/console.log "htmx beforeRequest" (.. evt -detail -pathInfo -requestPath))))
+    (js/console.log "click" (.-target evt))))
 EOF
 ```
 
@@ -96,9 +94,9 @@ Use `js/setTimeout` or promise chains for async timing, then re-read DOM state.
 
 - Prefer `querySelector` and `querySelectorAll` over assumptions about markup.
 - When a one-shot browser script gets flaky, switch to step-by-step probing.
-- Normalize rendered text for assertions because controls such as delete buttons can add glyphs.
+- Normalize rendered text for assertions because buttons and icons can add glyphs.
 - Synthetic events may differ from real user interaction for some libraries.
-- Browser state can change after HTMX swaps, so stale element references are common.
+- Browser state can change after DOM updates, so stale element references are common.
 - Inspect the current HTML first and derive selectors from the live page.
 
 ## Load a whole file through stdin
