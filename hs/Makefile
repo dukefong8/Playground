@@ -12,14 +12,17 @@ dev:
 	ghciwatch --clear --no-interrupt-reloads \
 		--command ghci-$(GHC) \
 		--error-file ghcid.txt \
-		--enable-eval --watch . \
+		--watch . \
 		--reload-glob '**/*.cljs' \
 		--reload-glob  '!dist-newstyle/**' \
 		--restart-glob '!dist-newstyle/**' \
 		--restart-glob '.ghc.environment.*' \
 		--restart-glob Makefile \
-		--restart-glob '*ghcid.sh'
-#		--after-reload-shell 'async: ./coghcid.sh'
+		--after-startup-ghci 'Main.main' \
+		--after-reload-ghci 'Main.main' \
+		--test-ghci 'Todo.Test.tasty Todo.Test.testDB' \
+		--test-ghci 'Todo.Test.tasty Todo.Test.testRoute' \
+		--test-ghci 'Todo.Test.tasty Todo.Test.testRouteServant'
 
 exe:
 	mkdir -p .build && ln -sf .build .hiefiles && ln -sf .build .hifiles
@@ -33,7 +36,7 @@ env:
 		aeson generic-data optics witch safe-wild-cards strict-wrapper \
 		hasql hasql-pool pqi-native ihp-typed-sql postgresql-types \
 		http-api-data http-media http-types ihp-hsx ihp-router lucid2 \
-		grace servant servant-server wai wai-app-static wai-extra warp \
+		servant servant-server wai wai-app-static wai-extra warp \
 		co-log co-log-core fast-logger fx mtl io-classes io-sim \
 		breakpoint nothunks rapid silently \
 		tasty tasty-hunit tasty-html tasty-silver tasty-wai

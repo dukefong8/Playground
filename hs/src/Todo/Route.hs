@@ -35,7 +35,6 @@ data TodoRoute
   | DeleteTodoAction { todoId :: Integer }
   | EditTodoAction { todoId :: Integer }
   | UpdateTodoAction { todoId :: Integer }
-  | GenerateTodosAction
   deriving (Eq, Show)
 
 -- | Links rendered into every ihp-served view.
@@ -54,7 +53,6 @@ PATCH /app/todos/{todoId}         ToggleTodoAction { todoId = #todoId }
 DELETE /app/todos/{todoId}        DeleteTodoAction { todoId = #todoId }
 GET /app/todos/{todoId}/edit      EditTodoAction { todoId = #todoId }
 PUT /app/todos/{todoId}           UpdateTodoAction { todoId = #todoId }
-POST /app/todos/generate          GenerateTodosAction
 |]
 
 todoRouteTrie :: (TodoRoute -> Application) -> RouteTrie
@@ -84,8 +82,6 @@ dispatchTodo pool (EditTodoAction rawId) _req respond =
   runView (todoEditViewHtml ihpLinks) (editTodoForm pool (toTodoId rawId)) _req respond
 dispatchTodo pool (UpdateTodoAction rawId) req respond =
   withParsedBody req (updateTodo pool (toTodoId rawId)) (todoMutationViewHtml ihpLinks) respond
-dispatchTodo pool GenerateTodosAction req respond =
-  withParsedBody req (generateTodos pool) (todoMutationViewHtml ihpLinks) respond
 
 runView :: (a -> Html ()) -> RouteHandler a -> Application
 runView renderHtml action _req respond = do

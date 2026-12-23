@@ -12,7 +12,6 @@ import Service.Hasql (poolScope)
 import Service.Logger (loggerScope)
 import Site (app)
 
--- $> main
 main :: IO ()
 main =
   rapid 0 \r ->

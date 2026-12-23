@@ -18,6 +18,7 @@
 
 :set -outputdir .build
 :set -isrc
+:set -itest
 
-:add Todo.Test
 :add Main
+:add Todo.Test

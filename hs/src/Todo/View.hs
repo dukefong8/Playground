@@ -29,7 +29,6 @@ import Todo.Type
 -- the ihp-router (/app) and servant (/servant) stacks share every view.
 data TodoLinks = TodoLinks
   { linkTodos     :: Text
-  , linkGenerate  :: Text
   , linkClear     :: Text
   , linkToggleAll :: Text
   , linkItem      :: Int64 -> Text
@@ -39,7 +38,6 @@ data TodoLinks = TodoLinks
 todoLinks :: Text -> TodoLinks
 todoLinks prefix = TodoLinks
   { linkTodos = prefix <> "/todos"
-  , linkGenerate = prefix <> "/todos/generate"
   , linkClear = prefix <> "/todos/clear"
   , linkToggleAll = prefix <> "/todos/toggle-all"
   , linkItem = \todoId -> prefix <> "/todos/" <> show todoId
@@ -67,18 +65,11 @@ todoMutationViewHtml links mutationResult = case mutationResult.mutation of
   TodoEmptyTitle            -> addResponseHtml
   TodoUpdated               -> todoListHtml >> focusTodoInputScript
   TodoUpdateDuplicate       -> todoListHtml >> maybe mempty focusEditInputScript mutationResult.editingTodoId
-  TodoGenerated             -> generationResponseHtml Nothing
-  TodoGenerationEmptyPrompt -> generationResponseHtml (Just "Enter something before feeling lucky.")
-  TodoGenerationNoResults   -> generationResponseHtml (Just "Grace did not return any new todo titles.")
-  TodoGenerationFailed      -> generationResponseHtml (Just "Could not generate todos; check DEEPSEEK_API_KEY and try again.")
   _                         -> todoListHtml
   where
     addResponseHtml = do
-      todoAddForm links Nothing
+      todoAddForm links
       todoListSectionHighlightedOob links mutationResult.todos mutationResult.highlightedTodoId True
-    generationResponseHtml message = do
-      todoAddForm links message
-      todoListSectionHighlightedOob links mutationResult.todos Nothing True
     todoListHtml =
       todoListSectionWithOptions
         links
@@ -103,7 +94,7 @@ todoPage links items =
     >
       <header class="header">
         <h1>todos</h1>
-        {todoAddForm links Nothing}
+        {todoAddForm links}
       </header>
       {todoListSection links items}
       <footer class="info">
@@ -115,7 +106,7 @@ todoPage links items =
 todoHead :: Html ()
 todoHead = [hsx|
   <title>Todo Servant</title>
-  <link href="https://unpkg.com/todomvc-app-css@2.4.1/index.css" rel="stylesheet">
+  <link href="https://unpkg.com/todomvc-app-css@2.4.3/index.css" rel="stylesheet">
   <style>
     @keyframes duplicate-flash {
       0% {
@@ -131,40 +122,6 @@ todoHead = [hsx|
       animation: duplicate-flash 0.9s ease;
     }
 
-    .input-button-row {
-      display: flex;
-      width: 100%;
-    }
-
-    .input-button-row .new-todo {
-      flex: 4;
-    }
-
-    .input-button-row .lucky-todo {
-      flex: 1;
-      font-size: 16px;
-      cursor: pointer;
-      border: none;
-      border-left: 1px solid #e6e6e6;
-      background: #f5f5f5;
-      color: #777;
-      outline: none;
-    }
-
-    .input-button-row .lucky-todo:hover {
-      background: #e8e8e8;
-    }
-
-    .input-button-row .lucky-todo:active {
-      background: #ddd;
-    }
-
-    .generation-feedback {
-      padding-left: 60px;
-      font-size: 14px;
-      color: #999;
-    }
-
     .todo-list li[hidden] {
       display: none;
     }
@@ -172,46 +129,27 @@ todoHead = [hsx|
   <script src={todoFilterUrl} type="application/x-scittle"></script>
 |]
 
-todoAddForm :: TodoLinks -> Maybe Text -> Html ()
-todoAddForm links message = [hsx|
+todoAddForm :: TodoLinks -> Html ()
+todoAddForm links = [hsx|
   <form
     id="add-form"
     hx-post={links.linkTodos}
     hx-target="#add-form"
     hx-swap="outerHTML"
   >
-    <div class="input-button-row">
-      <input
-        id="todo-input"
-        class="new-todo"
-        type="text"
-        aria-label="New todo"
-        name="title"
-        placeholder="What needs to be done?"
-        autocomplete="off"
-        required
-        autofocus
-      >
-      <button
-        type="button"
-        class="lucky-todo"
-        hx-post={links.linkGenerate}
-        hx-include="#add-form"
-        hx-target="#add-form"
-        hx-swap="outerHTML"
-      >
-        I feel lucky today
-      </button>
-    </div>
-    <div class="generation-message">
-      {generationMessage}
-    </div>
+    <input
+      id="todo-input"
+      class="new-todo"
+      type="text"
+      aria-label="New todo"
+      name="title"
+      placeholder="What needs to be done?"
+      autocomplete="off"
+      required
+      autofocus
+    >
   </form>
 |]
-  where
-    generationMessage = case message of
-      Nothing  -> mempty
-      Just msg -> [hsx|<span class="generation-feedback">{msg}</span>|]
 
 todoEditForm :: TodoLinks -> Todo -> Html ()
 todoEditForm links todo = todoEditFormWithTitle links todo todo.title

@@ -13,7 +13,6 @@ module Todo.Handler
   , clearCompleted
   , editTodoForm
   , updateTodo
-  , generateTodos
   ) where
 
 import Data.Text qualified as T
@@ -23,7 +22,6 @@ import Service.Hasql
 import Service.Http (RouteHandler, runDbOr500, throwRouteError)
 import Service.Logger
 import Todo.Db
-import Todo.Generate (runGenerateTodoTitles)
 import Todo.Type
 
 getTodosPage :: HasCallStack => Pool -> RouteHandler TodosView
@@ -57,36 +55,6 @@ addTodo pool request = do
     , editingTodoId = Nothing
     , editingTitle = Nothing
     }
-
-generateTodos :: HasCallStack => Pool -> GenerateTodosRequest -> RouteHandler TodoMutationView
-generateTodos pool request = do
-  let mkView todos mutation = TodoMutationView
-        { todos
-        , mutation
-        , highlightedTodoId = Nothing
-        , editingTodoId = Nothing
-        , editingTitle = Nothing
-        }
-  existingItems <- runDbOr500 pool getTodosSession
-  if T.null request.generatePrompt
-    then pure $ mkView existingItems TodoGenerationEmptyPrompt
-    else do
-      result <- runGenerateTodoTitles request.generatePrompt
-      case result of
-        Left _ -> do
-          logInfo "Grace todo generation failed"
-          pure $ mkView existingItems TodoGenerationFailed
-        Right generatedTitles -> do
-          let insertable = insertableGeneratedTitles existingItems generatedTitles
-              titlesToInsert = take 3 insertable
-          unless (null titlesToInsert) $
-            traverse_ (runDbOr500 pool . addTodoSession) titlesToInsert
-          refreshedItems <- runDbOr500 pool getTodosSession
-          let mutationStatus =
-                if null titlesToInsert
-                  then TodoGenerationNoResults
-                  else TodoGenerated
-          pure $ mkView refreshedItems mutationStatus
 
 toggleTodo :: HasCallStack => Pool -> TodoId -> RouteHandler TodoMutationView
 toggleTodo pool todoId = do

@@ -7,7 +7,7 @@
 {-# LANGUAGE OverloadedRecordDot   #-}
 {-# LANGUAGE OverloadedStrings     #-}
 {-# LANGUAGE QuasiQuotes           #-}
-module Todo.Test (tasty, testRoute, testRouteServant, testDB, testGeneratedTitles) where
+module Todo.Test (tasty, testRoute, testRouteServant, testDB) where
 
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isDigit)
@@ -29,7 +29,6 @@ import Test.Tasty.Runners.Html (HtmlPath (HtmlPath), htmlRunner)
 import Test.Tasty.Wai hiding (Session, head)
 import Test.Tasty.Wai qualified as Test
 
-import Service.Grace qualified as Grace
 import Service.Logger qualified as Logger
 import Todo.Db
 import Todo.Route (ihpApp)
@@ -59,7 +58,7 @@ tasty action = do
         Left _     -> pure ""
         Right text -> evaluate (T.length text) >> pure text
 
--- $> tasty testDB
+-- | Auto-run test suites (see Makefile --test-ghci hooks).
 testDB :: TestTree
 testDB = withResource acquirePool releasePool $ \getPool ->
   testGroup "Todo persistence behavior"
@@ -105,21 +104,9 @@ testDB = withResource acquirePool releasePool $ \getPool ->
           Left err -> assertFailure $ "DB Error: " ++ show err
     ]
 
--- $> tasty testGeneratedTitles
-testGeneratedTitles :: TestTree
-testGeneratedTitles =
-  testGroup "insertableGeneratedTitles"
-    [ testCase "drops blanks and case-insensitive duplicates, keeps first 3 novel titles" do
-        let existing  = [Todo 1 "Task A" False]
-            generated = ["", "  ", "Task a", "Task B", "task b", "Task C", "Task D", "Task E"]
-        insertableGeneratedTitles existing generated @?= ["Task B", "Task C", "Task D"]
-    ]
-
--- $> tasty testRoute
 testRoute :: TestTree
 testRoute = webBehaviorTests "Todo web behavior (ihp-router)" (appWithStatic ihpApp) "/app"
 
--- $> tasty testRouteServant
 testRouteServant :: TestTree
 testRouteServant = webBehaviorTests "Todo web behavior (servant)" (appWithStatic servantApp) "/servant"
 
@@ -129,9 +116,8 @@ testRouteServant = webBehaviorTests "Todo web behavior (servant)" (appWithStatic
 -- and the one prefix the page head needs from the site — @\/static@ — is served
 -- by 'mockStatic', so the feature is exercised without importing the module that
 -- composes the site. Assertions are on status and body; headers are not checked.
--- The pool comes from the per-run resource; the title generator is the
--- process-global backend, installed per session by the generate tests below
--- (the suite runs sequentially, so last write wins).
+-- The pool comes from the per-run resource. Isolation is by truncation, not
+-- transactions.
 webBehaviorTests :: String -> (IO Pool -> Application) -> ByteString -> TestTree
 webBehaviorTests name mkApp prefix = withResource acquirePool releasePool \getPool ->
   inOrderTestGroup name
@@ -146,7 +132,6 @@ webBehaviorTests name mkApp prefix = withResource acquirePool releasePool \getPo
       assertBodyContains "<h1>todos</h1>" resp
       assertBodyContains "What needs to be done?" resp
       assertBodyContains "class=\"new-todo\"" resp
-      assertBodyContains "hx-include=\"#add-form\"" resp
       assertBodyContains "hx-swap=\"outerMorph\"" resp
       assertBodyContains "type=\"application/x-scittle\"" resp
       assertBodyContains "src=\"/static/todo_filter.cljs\"" resp
@@ -174,10 +159,7 @@ webBehaviorTests name mkApp prefix = withResource acquirePool releasePool \getPo
       assertBodyContains ("hx-post=\"" <> LBS.fromStrict prefix <> "/todos\"") resp
       assertBodyContains "class=\"todo-list\"" resp
       assertBodyContains "Double-click to edit, Enter to add" resp
-      assertBodyContains "I feel lucky today" resp
-      assertBodyContains ("hx-post=\"" <> LBS.fromStrict prefix <> "/todos/generate\"") resp
       assertBodyContains ("hx-post=\"" <> LBS.fromStrict prefix <> "/todos/toggle-all\"") resp
-      assertBodyContains "type=\"button\"" resp
   , testWai (mkApp getPool) "POST /todos/toggle-all toggles every todo" do
       pool <- liftIO getPool
       _ <- liftIO $ runDb pool truncateTodosSession
@@ -197,42 +179,6 @@ webBehaviorTests name mkApp prefix = withResource acquirePool releasePool \getPo
       _ <- postForm (prefix <> "/todos/clear") ""
       respRemaining <- Test.get (prefix <> "/todos/list")
       assertBodyContains "Task C" respRemaining
-  , testWai (mkApp getPool) "POST /todos/generate inserts generated titles" do
-      pool <- liftIO getPool
-      liftIO (Grace.setRunner (\_ _ -> pure (Right ["Buy milk", "Write plan", "Pack lunch"])))
-      _ <- liftIO $ runDb pool truncateTodosSession
-      resp <- postForm (prefix <> "/todos/generate") "title=Plan+my+morning"
-      assertStatus 200 resp
-      assertBodyContains "id=\"add-form\"" resp
-      assertBodyContains "I feel lucky today" resp
-      assertBodyContains "hx-swap-oob=\"outerMorph\"" resp
-      assertBodyContains "Buy milk" resp
-      assertBodyContains "Write plan" resp
-      assertBodyContains "Pack lunch" resp
-      respList <- Test.get (prefix <> "/todos/list")
-      assertStatus 200 respList
-      assertBodyContains "Buy milk" respList
-      assertBodyContains "Write plan" respList
-      assertBodyContains "Pack lunch" respList
-  , testWai (mkApp getPool) "POST /todos/generate filters duplicates and empty" do
-      pool <- liftIO getPool
-      liftIO (Grace.setRunner (\_ _ -> pure (Right ["Task A", "", "task a", "Task B"])))
-      _ <- liftIO $ runDb pool truncateTodosSession
-      _ <- postForm (prefix <> "/todos") "title=Task+A"
-      respGen <- postForm (prefix <> "/todos/generate") "title=Generate+tasks"
-      assertStatus 200 respGen
-      respList <- Test.get (prefix <> "/todos/list")
-      _todoIds <- liftIO $ requireTodoIds "generated duplicate filtering" 2 respList
-      assertBodyContains "Task A" respList
-      assertBodyContains "Task B" respList
-  , testWai (mkApp getPool) "POST /todos/generate failure renders inline message" do
-      pool <- liftIO getPool
-      liftIO (Grace.setRunner (\_ _ -> pure (Left "boom")))
-      _ <- liftIO $ runDb pool truncateTodosSession
-      resp <- postForm (prefix <> "/todos/generate") "title=test"
-      assertStatus 200 resp
-      assertBodyContains "Could not generate todos; check DEEPSEEK_API_KEY and try again." resp
-      assertBodyContains "I feel lucky today" resp
   , testWai (mkApp getPool) "user can manage todos through htmx routes" do
       pool <- liftIO getPool
       _ <- liftIO $ runDb pool truncateTodosSession

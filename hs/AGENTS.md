@@ -11,7 +11,7 @@ is its **interface**, `Todo.Route` + `Todo.Servant` are two **adapters** at one 
 ## Hard Rules
 
 - **DO NOT run `cabal`, `stack`** — the project uses `ghciwatch` (via `make dev`) for REPL-driven development. Dependencies are pre-installed through `make env` (which internally uses `cabal install`).
-- **DO NOT send commands to the ghciwatch tmux pane** — `make dev` runs ghciwatch, not an interactive GHCi REPL. Commands typed there hit a dead shell. Use eval comments (`-- $>`) in source files instead; ghciwatch auto-evaluates them on reload.
+- **DO NOT send commands to the ghciwatch tmux pane** — `make dev` runs ghciwatch, not an interactive GHCi REPL. Commands typed there hit a dead shell. The Makefile's ghciwatch hooks run `main` and the test suites after every reload; put one-off checks in a test case instead.
 - **Prefer Prelude first** — check `ghci -e ':browse Prelude'` and `ghci -e':hoogle <name>|<type>'` before adding any import from other modules. The project Prelude re-exports Relude, Optics, MonadThrow, MonadAsync, and Data.Strict.Wrapper. Only add an explicit import when Prelude genuinely lacks what you need.
 
 ## Build & Error Feedback
@@ -33,14 +33,19 @@ tmux capture-pane -t "$GHCW_PANE" -p -S -30   # check auto-run test output
 
 GHC error codes → <https://errors.haskell.org/index.html>
 
-## Eval Comments (ghciwatch auto-run)
+## Auto-run Hooks (ghciwatch)
 
-`-- $> expr` comments in source files are auto-evaluated by ghciwatch on reload — but only for the
-modules `:add`ed in `.ghci` (`Main`, plus `Todo.Test` while its `:add` line is uncommented there;
-without it the tasty suites never run). Results appear in the pane:
+`make dev` passes two kinds of hooks to ghciwatch:
+
+- `--after-startup-ghci` / `--after-reload-ghci`: `Main.main` restarts the server thread.
+- `--test-ghci`: qualified `Todo.Test.tasty ...` calls for each suite.
+
+`.ghci` adds `Main` then `Todo.Test` as targets and keeps both modules in scope with
+`:module + Main` and `:module + Todo.Test`. The hooks use qualified names so they still resolve
+after a reload changes the current module. Results appear in the pane:
 
 ```bash
-touch src/Todo/Test.hs    # re-runs its suites, once Todo.Test is added
+touch test/Todo/Test.hs    # re-runs its suites
 ```
 
 Then check the pane:
@@ -51,23 +56,21 @@ tmux capture-pane -t "$GHCW_PANE" -p -S -30 | grep -E "(OK|passed|failed|All)"
 
 ## Testing
 
-Four suites, each with its own eval comment in `src/Todo/Test.hs`:
+Three suites, each run by a Makefile `--test-ghci` hook:
 
 ```haskell
--- $> tasty testDB              -- persistence CRUD (1 case)
--- $> tasty testGeneratedTitles -- insertableGeneratedTitles (1)
--- $> tasty testRoute           -- ihp-router behaviour (7)
--- $> tasty testRouteServant    -- the same 7 assertions, over /servant
+Todo.Test.tasty Todo.Test.testDB              -- persistence CRUD (1 case)
+Todo.Test.tasty Todo.Test.testRoute           -- ihp-router behaviour (5 cases)
+Todo.Test.tasty Todo.Test.testRouteServant    -- the same 5 cases, over /servant
 ```
 
-(Their line numbers move with every edit above them — `grep -n '-- \$>' src/Todo/Test.hs` for where they are now.)
+The `Todo.Test` definitions stay in `test/Todo/Test.hs`; the hooks live in the `dev` target of `Makefile`.
 
 `testRoute` and `testRouteServant` are one body of assertions parameterized by mount prefix
 (`webBehaviorTests … "/app"` / `"/servant"`), each stack built directly (`appWithStatic ihpApp`,
 `appWithStatic servantApp`) so the feature is tested without the site. The one site-owned prefix the
 page needs, `/static`, comes from a wai-app-static filesystem mock over `static/` (`mockStatic`).
-Assertions are on status and body — headers are deliberately not asserted. The generator's runner is stubbed per suite with
-`Service.Grace.setRunner` (one process-global runner lives there) — no test ever calls Grace. Isolation is by truncation, not transactions, and ghciwatch re-runs the suites
+Assertions are on status and body — headers are deliberately not asserted. Isolation is by truncation, not transactions, and ghciwatch re-runs the suites
 on every reload: browser state does not survive one.
 
 Browser smoke tests use chrome-devtools MCP — the app is at `/app/todos`, the servant twin at
@@ -120,7 +123,6 @@ src/
                     embedded-asset app, behind the /static, /app and /servant mounts
   Prelude.hs        project prelude; must keep this name
   Service/          shared modules — any feature may import these
-    Grace.hs          the LLM-runner module: one runner per process, stubbed in tests
     Hasql.hs          the persistence module; its interface is (Pool, poolScope, runDb)
     Http.hs           RouteHandler, error mapping, body parsing — no HTML
     Logger.hs         colog actions (logInfo, logError, loggerScope)
@@ -137,11 +139,10 @@ src/
     View.hs           View — Html () producers only, parameterized over TodoLinks
     Static.hs         View — the feature's embedded asset (contributed, never routed)
     Handler.hs        Controller — effects plus form parsing: RouteHandler <view record>;
-                      owns AddTodoRequest/GenerateTodosRequest/UpdateTodoRequest
-    Generate.hs       Controller — the todo-title prompt, run through Service.Grace
+                      owns AddTodoRequest/UpdateTodoRequest
     Route.hs          Controller — ihp-router trie at /app, serving the HTML
     Servant.hs        Controller — servant record adapter at /servant
-    Test.hs           Test — the tasty suites, run by its -- $> comments
+    Test.hs           Test — the tasty suites, run by Makefile --test-ghci hooks
 ```
 
 ## Layering Rules
@@ -189,9 +190,8 @@ Forbidden: Model/View → Controller; any feature → another feature; anything 
   never its business, and both mounts call the same nine functions unchanged, which is what keeps
   them identical.
 - **Infrastructure lives in `Service/`.** `Service.*` never imports a feature or `Htmx.*`, and a
-  feature never reaches hasql-pool, colog or Grace directly — it goes through `Service.Hasql`,
-  `Service.Logger`, `Service.Grace`. What is asked of a module stays with the caller: the prompt is
-  `Todo.Generate`'s, the runner is the module's.
+  feature never reaches hasql-pool or colog directly — it goes through `Service.Hasql` and
+  `Service.Logger`.
 - **Routing owns the fallbacks.** The trie answers a method mismatch with `405` + `Allow` and an
   unmatched path with `Home.Route.notFoundResponse`; a handler must not hand-roll *those* — it may
   still answer an unknown row with its own status.
@@ -202,7 +202,7 @@ Forbidden: Model/View → Controller; any feature → another feature; anything 
   (`Home.Route.notFoundResponse`, `Home.View.page404`), todo URLs (`Todo.View.todoLinks`), the swap
   constant (`listSwap`), the asset mount (`/static`, in `Site`). Across a seam the import is the
   violation, so a literal is the right choice there: `Home.View` links to `/app/todos` by spelling
-  it, and `Todo/Test.hs` pins that link.
+  it, and `test/Todo/Test.hs` pins that link.
 - **Assets are contributed, not routed.** A feature exports `assetEntries` + `assetSources`
   (`Todo.Static`); `Site` embeds them once for the whole site. Never add a route for a file.
 

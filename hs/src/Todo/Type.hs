@@ -12,14 +12,12 @@ module Todo.Type
   , toTodoId
   , toRowId
   , AddTodoRequest(..)
-  , GenerateTodosRequest(..)
   , UpdateTodoRequest(..)
   , TodoMutationStatus(..)
   , TodosView(..)
   , TodoListView(..)
   , TodoEditView(..)
   , TodoMutationView(..)
-  , insertableGeneratedTitles
   , addMutationStatus
   , mutationView
   ) where
@@ -73,14 +71,6 @@ instance FromForm AddTodoRequest where
   fromForm form =
     AddTodoRequest . normalizeTitle <$> parseUnique "title" form
 
-data GenerateTodosRequest = GenerateTodosRequest
-  { generatePrompt :: Text
-  } deriving (Eq, Show)
-
-instance FromForm GenerateTodosRequest where
-  fromForm form =
-    GenerateTodosRequest . normalizeTitle <$> parseUnique "title" form
-
 data UpdateTodoRequest = UpdateTodoRequest
   { updateTitle :: Text
   } deriving (Eq, Show)
@@ -101,10 +91,6 @@ data TodoMutationStatus
   | TodoCleared
   | TodoUpdated
   | TodoUpdateDuplicate
-  | TodoGenerated
-  | TodoGenerationEmptyPrompt
-  | TodoGenerationNoResults
-  | TodoGenerationFailed
   deriving (Eq, Show)
 
 newtype TodosView = TodosView
@@ -130,29 +116,6 @@ data TodoMutationView = TodoMutationView
 
 normalizeTitle :: Text -> Text
 normalizeTitle = T.strip
-
-normalizeTitleKey :: Text -> Text
-normalizeTitleKey = T.toCaseFold . normalizeTitle
-
-insertableGeneratedTitles :: [Todo] -> [Text] -> [Text]
-insertableGeneratedTitles existingItems =
-  take 3
-    . filter (not . T.null)
-    . filter
-        ( \title ->
-            let key = normalizeTitleKey title
-             in not $ any ((== key) . normalizeTitleKey . (.title)) existingItems
-        )
-    . fmap normalizeTitle
-    . uniqueVia normalizeTitleKey
-  where
-    uniqueVia :: Ord b => (a -> b) -> [a] -> [a]
-    uniqueVia f = go []
-      where
-        go _ [] = []
-        go seen (x : xs)
-          | f x `elem` seen = go seen xs
-          | otherwise = x : go (f x : seen) xs
 
 addMutationStatus :: Text -> Bool -> TodoMutationStatus
 addMutationStatus titleExists isDuplicate

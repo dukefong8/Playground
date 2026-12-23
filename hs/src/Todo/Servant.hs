@@ -52,7 +52,6 @@ data TodoApi mode = TodoApi
   , addTodo_        :: mode :- "servant" :> "todos" :> Hx :> ReqBody '[FormUrlEncoded] AddTodoRequest :> Post '[HTML] (Html ())
   , clearTodos      :: mode :- "servant" :> "todos" :> "clear" :> Hx :> Post '[HTML] (Html ())
   , toggleAllTodos_ :: mode :- "servant" :> "todos" :> "toggle-all" :> Hx :> Post '[HTML] (Html ())
-  , generateTodos_  :: mode :- "servant" :> "todos" :> "generate" :> Hx :> ReqBody '[FormUrlEncoded] GenerateTodosRequest :> Post '[HTML] (Html ())
   , todoItem        :: mode :- "servant" :> "todos" :> Capture "id" Integer :> NamedRoutes TodoItemApi
   -- Last: anything unmatched under /servant is a 404 page, exactly like the
   -- ihp-router fallback. No HX-Request requirement here: unknown paths 404
@@ -82,8 +81,6 @@ todoServer pool = TodoApi
       todoMutationViewHtml servantLinks <$> runRouteHandlerServant (clearCompleted pool)
   , toggleAllTodos_ = \_hxReq ->
       todoMutationViewHtml servantLinks <$> runRouteHandlerServant (toggleAllTodos pool)
-  , generateTodos_ = \_hxReq body ->
-      todoMutationViewHtml servantLinks <$> runRouteHandlerServant (generateTodos pool body)
   , todoItem = todoItemServer pool
   , notFound_ = \_path req respond -> MkHandler (Right <$> notFoundApplication req respond)
   }

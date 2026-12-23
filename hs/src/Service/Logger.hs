@@ -20,8 +20,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import System.Log.FastLogger (FastLogger, LogStr, LogType' (LogStdout), defaultBufSize, newFastLogger, toLogStr)
 
 -- | Where log lines go: the stdout fast-logger installed by 'loggerScope', or
--- nothing until one is installed and after it is released. One per process,
--- the same shape as 'Service.Grace.installed'.
+-- nothing until one is installed and after it is released. One per process.
 installed :: IORef (LogStr -> IO ())
 installed = unsafePerformIO (newIORef (const pass))
 {-# NOINLINE installed #-}

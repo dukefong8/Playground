@@ -68,7 +68,7 @@ pageShell customHead body = [hsx|
   <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <script defer src="https://cdn.jsdelivr.net/npm/htmx.org@next/dist/htmax.min.js"></script>
+      <script defer src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/htmax.min.js"></script>
       <script src="https://cdn.jsdelivr.net/npm/scittle-kitchen@0.8.33-105/dist/scittle.js" type="application/javascript"></script>
       <script src="https://cdn.jsdelivr.net/npm/scittle-kitchen@0.8.33-105/dist/scittle.datascript.js" type="application/javascript"></script>
       <script src="https://cdn.jsdelivr.net/npm/scittle-kitchen@0.8.33-105/dist/scittle.dataspex.js" type="application/javascript"></script>
