@@ -205,6 +205,7 @@ struct World {
     column_top:   i64[WIDTH * DEPTH],
     dirty_chunks: bool[CHUNKS_X * CHUNKS_Z],
     revision:     i64,
+    flying:       bool,
 }
 
 struct Session {
@@ -375,6 +376,7 @@ fn generate(w: World&, seed: u32) {
     w.game = SaveHeader { version: 1, seed: seed, .. };
     w.day_time = 90.0;
     w.revision = 0;
+    w.flying = false;
     w.debris = [Debris { .. }; MAX_DEBRIS];
     w.message_time = 0.0;
     for i in VOLUME { w.blocks[i] = AIR; }
@@ -434,6 +436,7 @@ let RADIUS:      f32 = 0.29;
 let BODY_HEIGHT: f32 = 1.8;
 let EYE_HEIGHT:  f32 = 1.62;
 let STEP:        f32 = 1.0 / 120.0;
+let FLY_MAX_Y:   f32 = 104.0;
 
 fn eye(w: World&) -> float3 { w.game.player.feet + float3 { 0.0, EYE_HEIGHT, 0.0 } }
 fn forward(w: World&) -> float3 {
@@ -477,6 +480,28 @@ fn supported(w: World&, feet: float3) -> bool {
     }
     false
 }
+fn set_flying_pose(w: World&, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) -> i64 {
+    if !(finite_f32(x) && finite_f32(y) && finite_f32(z) &&
+         finite_f32(yaw) && finite_f32(pitch)) {
+        return -1;
+    }
+    let normalized_yaw = (yaw + PI) % TAU - PI;
+    let p = Player {
+        feet: float3 { x, y, z },
+        velocity: 0.0, yaw: normalized_yaw, pitch: pitch, grounded: false };
+    if !valid_player_pose(p) { return -2; }
+    w.game.player = p;
+    w.flying = true;
+    0
+}
+
+fn land_player(w: World&) -> i64 {
+    w.flying = false;
+    w.game.player.velocity = 0.0;
+    w.game.player.grounded = supported(w, w.game.player.feet);
+    0
+}
+
 fn snapshot_blocks(w: World&, out: u8[:], out_revision: i64&) -> i64 {
     if out.len < VOLUME { return -1; }
     for i in VOLUME { out[i] = w.blocks[i]; }
@@ -743,6 +768,20 @@ fn craft_batches(w: World&, recipe: i64, all: bool) -> i64 {
 
 // --- explicit saves ----------------------------------------------------------
 
+fn finite_f32(x: f32) -> bool { x == x && abs(x) < 1000000000.0 }
+
+fn valid_player_pose(p: Player) -> bool {
+    if !(finite_f32(p.feet.x) && finite_f32(p.feet.y) && finite_f32(p.feet.z) &&
+         finite_f32(p.yaw) && finite_f32(p.pitch) && finite_f32(p.velocity)) {
+        return false;
+    }
+    p.feet.x >= RADIUS && p.feet.x <= WIDTH - RADIUS &&
+    p.feet.z >= RADIUS && p.feet.z <= DEPTH - RADIUS &&
+    p.feet.y >= 1.0 && p.feet.y <= FLY_MAX_Y &&
+    p.yaw >= -100.0 && p.yaw <= 100.0 && abs(p.pitch) <= 1.5 &&
+    abs(p.velocity) <= 30.0
+}
+
 fn valid_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
     if cells.len != VOLUME { return false; }
     if g.version != 1 || g.tool < 0 || g.tool > 2 || g.selected < 0 || g.selected >= SLOTS {
@@ -755,13 +794,7 @@ fn valid_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
         if b == LAMP { lights++; }
     }
     if lights > MAX_LAMPS { return false; }
-    let p = g.player;
-    // Positive tests reject NaNs as well as out-of-range values.
-    if !(p.feet.x >= RADIUS && p.feet.x <= WIDTH - RADIUS &&
-         p.feet.z >= RADIUS && p.feet.z <= DEPTH - RADIUS &&
-         p.feet.y >= 1.0 && p.feet.y <= HEIGHT + 8.0 &&
-         p.yaw >= -100.0 && p.yaw <= 100.0 && abs(p.pitch) <= 1.5 &&
-         abs(p.velocity) <= 30.0) { return false; }
+    if !valid_player_pose(g.player) { return false; }
     for z in DEPTH {
         for x in WIDTH { if cells[z * WIDTH + x] != BEDROCK { return false; } }
     }
@@ -799,6 +832,7 @@ fn restore(w: World&, image: const u8[:]) -> bool {
     }
     w.game = header[0];
     w.day_time = saved_time;
+    w.flying = false;
     w.debris = [Debris { .. }; MAX_DEBRIS];
     for i in VOLUME { w.blocks[i] = saved_blocks[i]; }
     if blocked(w, w.game.player.feet) { respawn(w); }
@@ -1607,6 +1641,23 @@ fn gameplay_tests(w: World&) {
     }
     assert(apply_world_edits(w, w.revision, too_many_xyz, too_many_blocks) == -8);
 
+    // Explicit flight mode and shared pose/save validation.
+    let high = Player {
+        feet: float3 { 40.5, 60.0, 40.5 },
+        velocity: 0.0, yaw: 0.0, pitch: -0.2, grounded: false };
+    w.game.player = high;
+    assert(valid_save(w.game, w.blocks));
+    var high_image = save_image(w);
+    w.flying = true;
+    w.game.player.feet.y = 20.0;
+    assert(restore(w, high_image));
+    assert(abs(w.game.player.feet.y - 60.0) < 0.001 && !w.flying);
+    assert(valid_player_pose(Player { feet: float3 { 40.5, 104.0, 40.5 }, .. }));
+    assert(!valid_player_pose(Player { feet: float3 { 40.5, 104.1, 40.5 }, .. }));
+    assert(set_flying_pose(w, 40.5, 60.0, 40.5, 0.0, -0.2) == 0 && w.flying);
+    assert(set_flying_pose(w, 40.5, 104.1, 40.5, 0.0, 0.0) == -2);
+    assert(land_player(w) == 0 && !w.flying);
+
     w.game.selected = 100;
     assert(!valid_save(w.game, w.blocks));
     print("mini minecraft: terrain, ray, mining, crafting, placement, movement, daylight and saves passed");
@@ -1795,6 +1846,9 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
         s.play.elapsed += dt;
         advance_time(s.world, dt);
         animate_debris(s.world, dt);
+        if s.world.flying {
+            s.play.accumulator = 0.0;
+        } else {
         for i in SLOTS {
             if gfx::key_pressed(keys[i]) || c.slot == i + 1 {
                 s.world.game.selected = i as i32;
@@ -1830,6 +1884,7 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
             walk(s.world, direction, gfx::key_down("Space") || c.jump,
                  gfx::key_down("Left Shift") || c.run, sneak);
             s.play.accumulator -= STEP;
+        }
         }
     } else { s.play.accumulator = 0.0; }
 
@@ -1975,6 +2030,15 @@ export "mc_world_apply" fn mc_world_apply(
     s: Session&, expected_revision: i64,
     xyz: const i32[:], blocks: const u8[:]) -> i64 {
     return apply_world_edits(s.world, expected_revision, xyz, blocks);
+}
+
+export "mc_player_fly" fn mc_player_fly(
+    s: Session&, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) -> i64 {
+    return set_flying_pose(s.world, x, y, z, yaw, pitch);
+}
+
+export "mc_player_land" fn mc_player_land(s: Session&) -> i64 {
+    return land_player(s.world);
 }
 
 export "mc_close" fn mc_close(s: Session&) {
