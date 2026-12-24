@@ -123,6 +123,15 @@ typedef struct World_g World_g;
 typedef World_g *r_World_g GS_ALIGN1;
 typedef struct SaveHeader_g SaveHeader_g;
 typedef SaveHeader_g *r_SaveHeader_g GS_ALIGN1;
+typedef struct Player_g Player_g;
+struct Player_g {
+    vec3_g_f32 feet_g;
+    float velocity_g;
+    float yaw_g;
+    float pitch_g;
+    uint8_t grounded_g;
+};
+
 typedef struct Hit_g Hit_g;
 struct Hit_g {
     uint8_t found_g;
@@ -130,6 +139,8 @@ struct Hit_g {
     Cell_g before_g;
     float distance_g;
 };
+
+typedef struct { gs_i32 *data; int64_t len; } sl_i32;
 
 typedef struct Session_g Session_g;
 typedef Session_g *r_Session_g GS_ALIGN1;
@@ -209,15 +220,9 @@ struct Controls_g {
 
 typedef struct { uint8_t e[7]; } a7_u8;
 
-typedef struct Player_g Player_g;
-struct Player_g {
-    vec3_g_f32 feet_g;
-    float velocity_g;
-    float yaw_g;
-    float pitch_g;
-    uint8_t grounded_g;
-};
-
+typedef Controls_g *r_Controls_g GS_ALIGN1;
+typedef FrameState_g *r_FrameState_g GS_ALIGN1;
+typedef gs_i64 *r_i64 GS_ALIGN1;
 typedef struct { int32_t e[8]; } a8_i32;
 
 struct SaveHeader_g {
@@ -261,6 +266,8 @@ struct World_g {
     int64_t next_debris_g;
     a6400_i64 column_top_g;
     a25_b dirty_chunks_g;
+    int64_t revision_g;
+    uint8_t flying_g;
 };
 
 typedef struct gfx_Sampler_g3 gfx_Sampler_g3;
@@ -305,6 +312,7 @@ struct Play_g {
     uint8_t help_g;
     int64_t drawn_g;
     float elapsed_g;
+    float fps_g;
     float accumulator_g;
     float progress_g;
     Cell_g mining_at_g;
@@ -327,6 +335,18 @@ typedef struct { int64_t e[13]; } a13_i64;
 typedef struct { vec2_g_f32 e[8]; } a8_vec2_g_f32;
 
 typedef struct { SaveHeader_g e[1]; } a1_SaveHeader_g;
+
+typedef struct { int32_t e[3]; } a3_i32;
+
+typedef struct { uint8_t e[1]; } a1_u8;
+
+typedef struct { uint8_t e[5]; } a5_u8;
+
+typedef struct { int32_t e[2]; } a2_i32;
+
+typedef struct { int32_t e[6]; } a6_i32;
+
+typedef struct { uint8_t e[2]; } a2_u8;
 
 typedef struct { float e[1]; } a1_f32;
 
@@ -521,7 +541,6 @@ struct ByteSet_g {
 };
 
 typedef gs_i32 *r_i32 GS_ALIGN1;
-typedef gs_i64 *r_i64 GS_ALIGN1;
 #pragma pack(pop)
 
 #ifdef __cplusplus
@@ -533,7 +552,13 @@ gs_i64 mc_session_bytes(void);
 uint8_t mc_open(r_Session_g gs_export_arg0, gs_u32 gs_export_arg1, gs_i64 gs_export_arg2, uint8_t gs_export_arg3);
 FrameState_g mc_step(r_Session_g gs_export_arg0_2, Controls_g gs_export_arg1_2);
 FrameState_g mc_inspect(r_Session_g gs_export_arg0_3);
-void mc_close(r_Session_g gs_export_arg0_4);
+void mc_step_ptr(r_Session_g gs_export_arg0_4, r_Controls_g gs_export_arg1_3, r_FrameState_g gs_export_arg2_2);
+void mc_inspect_ptr(r_Session_g gs_export_arg0_5, r_FrameState_g gs_export_arg1_4);
+gs_i64 mc_world_snapshot(r_Session_g gs_export_arg0_6, sl_u8 gs_export_arg1_5, r_i64 gs_export_arg2_3);
+gs_i64 mc_world_apply(r_Session_g gs_export_arg0_7, gs_i64 gs_export_arg1_6, sl_i32 gs_export_arg2_4, sl_u8 gs_export_arg3_2);
+gs_i64 mc_player_fly(r_Session_g gs_export_arg0_8, gs_f32 gs_export_arg1_7, gs_f32 gs_export_arg2_5, gs_f32 gs_export_arg3_3, gs_f32 gs_export_arg4, gs_f32 gs_export_arg5);
+gs_i64 mc_player_land(r_Session_g gs_export_arg0_9);
+void mc_close(r_Session_g gs_export_arg0_10);
 #ifdef __cplusplus
 }
 #endif

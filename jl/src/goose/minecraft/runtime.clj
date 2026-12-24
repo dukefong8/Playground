@@ -40,6 +40,9 @@
              [:flags [:struct [[:running :bool] [:grounded :bool]
                                [:crafting :bool] [:paused :bool] [:help :bool]]]]]]))
 
+(def ^:private slice-layout
+  (ffi/layout [:struct [[:data :pointer] [:len :int64]]]))
+
 (defonce ^:private library
   (delay
     ;; A built binary can link the Goose library statically: its symbols are
@@ -69,8 +72,15 @@
 (ffi/defcfn ^:private mc-inspect-ptr "mc_inspect_ptr"
   [:pointer :pointer] :void)
 (ffi/defcfn ^:private mc-close "mc_close" [:pointer] :void)
+(ffi/defcfn ^:private mc-world-snapshot "mc_world_snapshot"
+  [:pointer [:by-value [:struct [[:data :pointer] [:len :int64]]]] :pointer] :int64)
+(ffi/defcfn ^:private mc-world-apply "mc_world_apply"
+  [:pointer :int64
+   [:by-value [:struct [[:data :pointer] [:len :int64]]]]
+   [:by-value [:struct [[:data :pointer] [:len :int64]]]]] :int64)
 
 (defonce ^:private active-session (atom false))
+(defonce ^:private active-session-ref (atom nil))
 
 (defrecord Session [arena ptr controls frame thread closed? last-controls])
 
@@ -116,15 +126,18 @@
             (when (zero? (mc-open ptr seed frames (if pause-on-blur? 1 0)))
               (throw (ex-info "game open failed" {:error :open-failed})))
             (let [controls (ffi/alloc a controls-layout)
-                  frame (ffi/alloc a frame-layout)]
-              (->Session a ptr controls frame (Thread/currentThread)
-                         (atom false) (atom ::none))))))
+                  frame (ffi/alloc a frame-layout)
+                  s (->Session a ptr controls frame (Thread/currentThread)
+                               (atom false) (atom ::none))]
+              (reset! active-session-ref s)
+              s))))
       (catch Throwable t
         (when @initialized?
           (when-let [exit-fn @exit!]
             (try (exit-fn) (catch Throwable _ nil))))
         (when-let [a @arena]
           (try (ffi/close-arena a) (catch Throwable _ nil)))
+        (reset! active-session-ref nil)
         (reset! active-session false)
         (throw t)))))
 
@@ -162,5 +175,65 @@
                 (try
                   (ffi/close-arena arena)
                   (finally
+                    (reset! active-session-ref nil)
                     (reset! active-session false))))))))))
   nil)
+
+(defn- current-session!
+  []
+  (if-let [s @active-session-ref]
+    (ensure-open! s)
+    (throw (ex-info "no active minecraft session" {:error :no-active-session}))))
+
+(defn- world-apply-error [code]
+  (ex-info (str "world apply failed: code " code)
+           {:error (case code
+                     -1 :malformed-edits
+                     -2 :world-out-of-bounds
+                     -3 :invalid-block
+                     -4 :stale-world
+                     -5 :bedrock-floor
+                     -6 :lamp-limit
+                     -7 :player-blocked
+                     -8 :too-many-edits
+                     :world-apply-failed)
+            :code code}))
+
+(defn world-snapshot
+  "Copy the full world block array and revision. Must run on the owner thread."
+  []
+  (let [s (current-session!)]
+    (ffi/with-arena [a]
+      (let [buf (ffi/alloc a 256000)
+            rev-cell (ffi/alloc a 8)]
+        (ffi/with-layout [sp slice-layout]
+          (ffi/write-field sp slice-layout :data buf)
+          (ffi/write-field sp slice-layout :len 256000)
+          (let [n (mc-world-snapshot (:ptr s) sp rev-cell)]
+            (when (neg? n)
+              (throw (ex-info "world snapshot failed"
+                              {:error :world-snapshot-failed :code n})))
+            [(ffi/read rev-cell :int64 0)
+             (ffi/read-array buf 256000)]))))))
+
+(defn world-apply!
+  "Apply a validated batch on the owner thread. Returns the new revision."
+  [expected-revision xyz blocks]
+  (let [s (current-session!)
+        n (alength xyz)
+        m (alength blocks)]
+    (ffi/with-arena [a]
+      (let [xyz-ptr (ffi/alloc a (max 4 (* 4 n)))
+            blocks-ptr (ffi/alloc a (max 1 m))]
+        (when (pos? n) (ffi/write-array xyz-ptr :int32 xyz))
+        (when (pos? m) (ffi/write-array blocks-ptr :byte blocks))
+        (ffi/with-layout [xsp slice-layout]
+          (ffi/write-field xsp slice-layout :data xyz-ptr)
+          (ffi/write-field xsp slice-layout :len n)
+          (ffi/with-layout [bsp slice-layout]
+            (ffi/write-field bsp slice-layout :data blocks-ptr)
+            (ffi/write-field bsp slice-layout :len m)
+            (let [result (mc-world-apply (:ptr s) expected-revision xsp bsp)]
+              (if (neg? result)
+                (throw (world-apply-error result))
+                result))))))))
