@@ -50,6 +50,7 @@ let CHUNKS_Z = DEPTH / CHUNK;
 let SEA = 12;
 let SLOTS = 8;
 let MAX_LAMPS = 16;
+let MAX_EDITS_PER_APPLY = 4096;
 let DAY_LENGTH: f32 = 600.0;
 
 let AIR:     u8 = 0;
@@ -178,6 +179,7 @@ struct Play {
     help:             bool,
     drawn:            i64,
     elapsed:          f32,
+    fps:              f32,
     accumulator:      f32,
     progress:         f32,
     mining_at:        Cell,
@@ -202,6 +204,7 @@ struct World {
     next_debris:  i64,
     column_top:   i64[WIDTH * DEPTH],
     dirty_chunks: bool[CHUNKS_X * CHUNKS_Z],
+    revision:     i64,
 }
 
 struct Session {
@@ -289,6 +292,7 @@ fn edit(w: World&, c: Cell, b: u8) {
         for dx in -1..2 { dirty_at(w, c.x + dx, c.z + dz); }
     }
     if old == LAMP || b == LAMP { find_lamps(w); }
+    if old != b { w.revision += 1; }
 }
 
 // --- deterministic terrain ---------------------------------------------------
@@ -370,6 +374,7 @@ fn respawn(w: World&) {
 fn generate(w: World&, seed: u32) {
     w.game = SaveHeader { version: 1, seed: seed, .. };
     w.day_time = 90.0;
+    w.revision = 0;
     w.debris = [Debris { .. }; MAX_DEBRIS];
     w.message_time = 0.0;
     for i in VOLUME { w.blocks[i] = AIR; }
@@ -472,6 +477,75 @@ fn supported(w: World&, feet: float3) -> bool {
     }
     false
 }
+fn snapshot_blocks(w: World&, out: u8[:], out_revision: i64&) -> i64 {
+    if out.len < VOLUME { return -1; }
+    for i in VOLUME { out[i] = w.blocks[i]; }
+    out_revision = w.revision;
+    VOLUME
+}
+
+fn apply_world_edits(w: World&, expected_revision: i64,
+                     xyz: const i32[:], blocks: const u8[:]) -> i64 {
+    if xyz.len % 3 != 0 { return -1; }
+    let count = xyz.len / 3;
+    if blocks.len != count { return -1; }
+    if count > MAX_EDITS_PER_APPLY { return -8; }
+    if expected_revision != w.revision { return -4; }
+    var cells: Cell[>..] = [];
+    var new_blocks: u8[>..] = [];
+    for i in count {
+        let x = xyz[i * 3] as i64;
+        let y = xyz[i * 3 + 1] as i64;
+        let z = xyz[i * 3 + 2] as i64;
+        if x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT ||
+           z < 0 || z >= DEPTH { return -2; }
+        let b = blocks[i];
+        if b > LAMP { return -3; }
+        let c = cell(x, y, z);
+        var found: i64 = -1;
+        for j in cells.len {
+            if found < 0 && cells[j].x == x && cells[j].y == y && cells[j].z == z {
+                found = j;
+            }
+        }
+        if found >= 0 { new_blocks[found] = b; }
+        else { cells.push(c); new_blocks.push(b); }
+    }
+    var olds: u8[>..] = [];
+    var changed: bool[>..] = [];
+    var lamps: i64 = 0;
+    for b in w.blocks { if b == LAMP { lamps++; } }
+    var lamps_changed = false;
+    for j in cells.len {
+        let old = block_at(w, cells[j]);
+        let b = new_blocks[j];
+        olds.push(old);
+        changed.push(old != b);
+        if cells[j].y == 0 && b != BEDROCK { return -5; }
+        if old == LAMP { lamps--; }
+        if b == LAMP { lamps++; }
+        if old == LAMP || b == LAMP { lamps_changed = true; }
+    }
+    if lamps > MAX_LAMPS { return -6; }
+    let was_blocked = blocked(w, w.game.player.feet);
+    for j in cells.len { put(w, cells[j], new_blocks[j]); }
+    if !was_blocked && blocked(w, w.game.player.feet) {
+        for j in cells.len { put(w, cells[j], olds[j]); }
+        return -7;
+    }
+    for j in cells.len {
+        if changed[j] {
+            let c = cells[j];
+            for dz in -1..2 {
+                for dx in -1..2 { dirty_at(w, c.x + dx, c.z + dz); }
+            }
+        }
+    }
+    if lamps_changed { find_lamps(w); }
+    w.revision += 1;
+    w.revision
+}
+
 fn move_axis(w: World&, delta: float3, keep_support: bool = false) -> bool {
     let start = w.game.player.feet;
     if !blocked(w, start + delta) && (!keep_support || supported(w, start + delta)) {
@@ -730,6 +804,7 @@ fn restore(w: World&, image: const u8[:]) -> bool {
     if blocked(w, w.game.player.feet) { respawn(w); }
     find_lamps(w);
     dirty_all(w);
+    w.revision += 1;
     true
 }
 fn save_game(w: World&) {
@@ -1167,6 +1242,8 @@ fn hud(s: Session&, out: HudVertex[>..]&, size: float2, hit: Hit, progress: f32,
     rect(out, 18.0, 18.0, 418.0, 99.0, PANEL);
     rect(out, 18.0, 18.0, 4.0, 99.0, GOLD);
     text(out, 34.0, 31.0, "MINI MINECRAFT", GOLD, 2.0);
+    let fps_label = str("FPS ", round(min(s.play.fps, 9999.0)) as i32);
+    text(out, 18.0 + 418.0 - 14.0 - fps_label.len * 9.0, 33.0, fps_label, MUTED, 1.5);
     text(out, 34.0, 56.0, next_goal(s.world), INK, 1.5);
     let tool = if s.world.game.tool == 0 { "HANDS" } else if s.world.game.tool == 1 { "WOODEN PICK" } else { "STONE PICK" };
     text(out, 34.0, 79.0, str(tool, "  /  SEED ", s.world.game.seed), MUTED, 1.0);
@@ -1457,6 +1534,79 @@ fn gameplay_tests(w: World&) {
     image[0] = 'G';
     image[grid_start] = AIR;
     assert(!restore(w, image));
+    // Revisioned snapshot and transactional batch apply.
+    generate(w, 123);
+    w.revision = 7;
+    var snap: u8[VOLUME] = [0; VOLUME];
+    var snap_rev: i64 = -1;
+    assert(snapshot_blocks(w, snap, snap_rev) == VOLUME);
+    assert(snap_rev == 7);
+    let one_xyz: i32[3] = [10, 5, 10];
+    let stone_block: u8[1] = [STONE];
+    assert(apply_world_edits(w, 7, one_xyz, stone_block) == 8);
+    assert(block_at(w, cell(10, 5, 10)) == STONE);
+    assert(apply_world_edits(w, 7, one_xyz, stone_block) == -4);
+    let floor_xyz: i32[3] = [0, 0, 0];
+    let air_block: u8[1] = [AIR];
+    assert(apply_world_edits(w, w.revision, floor_xyz, air_block) == -5);
+    let bad_block: u8[1] = [99];
+    assert(apply_world_edits(w, w.revision, one_xyz, bad_block) == -3);
+    let empty_xyz: i32[3] = [10, 39, 10];
+    let apply_rev = w.revision;
+    assert(apply_world_edits(w, apply_rev, empty_xyz, stone_block) == apply_rev + 1);
+    assert(block_at(w, cell(10, 39, 10)) == STONE);
+    let before_edit_rev = w.revision;
+    edit(w, cell(19, 39, 19), COBBLE);
+    assert(w.revision == before_edit_rev + 1);
+    let tiny: u8[5] = [0; 5];
+    var tiny_rev: i64 = -1;
+    assert(snapshot_blocks(w, tiny, tiny_rev) == -1);
+    let bad_xyz: i32[2] = [1, 2];
+    assert(apply_world_edits(w, w.revision, bad_xyz, air_block) == -1);
+
+    let dup_xyz: i32[6] = [20, 36, 20, 20, 36, 20];
+    let dup_blocks: u8[2] = [STONE, PLANKS];
+    let dup_rev = w.revision;
+    assert(apply_world_edits(w, dup_rev, dup_xyz, dup_blocks) == dup_rev + 1);
+    assert(block_at(w, cell(20, 36, 20)) == PLANKS);
+
+    var lamp_xyz: i32[>..] = [];
+    var lamp_blocks: u8[>..] = [];
+    for i in 17 {
+        lamp_xyz.append([(1 + i) as i32, 37, 37]);
+        lamp_blocks.append([LAMP]);
+    }
+    let lamp_rev = w.revision;
+    assert(apply_world_edits(w, lamp_rev, lamp_xyz, lamp_blocks) == -6);
+    assert(w.revision == lamp_rev);
+
+    let net_xyz: i32[6] = [21, 36, 21, 21, 36, 21];
+    let net_blocks: u8[2] = [LAMP, AIR];
+    let net_rev = w.revision;
+    assert(apply_world_edits(w, net_rev, net_xyz, net_blocks) == net_rev + 1);
+    assert(block_at(w, cell(21, 36, 21)) == AIR);
+
+    let pc = floor_cell(w.game.player.feet);
+    let pc_xyz: i32[3] = [pc.x as i32, pc.y as i32, pc.z as i32];
+    let pc_old = block_at(w, pc);
+    assert(!blocked(w, w.game.player.feet));
+    assert(apply_world_edits(w, w.revision, pc_xyz, stone_block) == -7);
+    assert(block_at(w, pc) == pc_old);
+    put(w, pc, STONE);
+    assert(blocked(w, w.game.player.feet));
+    let far_xyz: i32[3] = [70, 36, 70];
+    let far_rev = w.revision;
+    assert(apply_world_edits(w, far_rev, far_xyz, stone_block) == far_rev + 1);
+    put(w, pc, pc_old);
+
+    var too_many_xyz: i32[>..] = [];
+    var too_many_blocks: u8[>..] = [];
+    for i in 4097 {
+        too_many_xyz.append([0, 1, 0]);
+        too_many_blocks.append([AIR]);
+    }
+    assert(apply_world_edits(w, w.revision, too_many_xyz, too_many_blocks) == -8);
+
     w.game.selected = 100;
     assert(!valid_save(w.game, w.blocks));
     print("mini minecraft: terrain, ray, mining, crafting, placement, movement, daylight and saves passed");
@@ -1572,6 +1722,12 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
     let right_down = gfx::mouse_down(gfx::MOUSE_RIGHT) || c.mouse_right_down;
     let right_pressed = gfx::mouse_pressed(gfx::MOUSE_RIGHT) || c.mouse_right_pressed;
     let middle_pressed = gfx::mouse_pressed(gfx::MOUSE_MIDDLE) || c.mouse_middle_pressed;
+    let frame_time = gfx::delta_time() as f32;
+    if frame_time > 0.0 {
+        let instant = 1.0 / frame_time;
+        s.play.fps = if s.play.fps <= 0.0 { instant }
+                     else { s.play.fps + (instant - s.play.fps) * 0.1 };
+    }
     let dt: f32 = if s.frame_limit > 0 { 1.0 / 60.0 } else { min(gfx::delta_time(), 0.05) as f32 };
     s.world.message_time = max(0.0, s.world.message_time - dt);
     let was_playing = !s.play.paused && !s.play.crafting;
@@ -1800,6 +1956,25 @@ export "mc_step" fn mc_step(s: Session&, c: Controls) -> FrameState {
 
 export "mc_inspect" fn mc_inspect(s: Session&) -> FrameState {
     return inspect_game(s);
+}
+
+export "mc_step_ptr" fn mc_step_ptr(s: Session&, c: const Controls&, out: FrameState&) {
+    out = step_game(s, c);
+}
+
+export "mc_inspect_ptr" fn mc_inspect_ptr(s: Session&, out: FrameState&) {
+    out = inspect_game(s);
+}
+
+export "mc_world_snapshot" fn mc_world_snapshot(
+    s: Session&, out: u8[:], out_revision: i64&) -> i64 {
+    return snapshot_blocks(s.world, out, out_revision);
+}
+
+export "mc_world_apply" fn mc_world_apply(
+    s: Session&, expected_revision: i64,
+    xyz: const i32[:], blocks: const u8[:]) -> i64 {
+    return apply_world_edits(s.world, expected_revision, xyz, blocks);
 }
 
 export "mc_close" fn mc_close(s: Session&) {
