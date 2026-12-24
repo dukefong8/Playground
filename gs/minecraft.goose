@@ -22,7 +22,7 @@
 // --frames runs a fresh, deterministic world and saves mini_minecraft.png.
 // --test checks gameplay without opening a window or touching save files.
 //
-// Deliberate limits: 80 x 40 x 80 blocks, no mobs, hunger, damage, dropped
+// Deliberate limits: 160 x 64 x 160 blocks, no mobs, hunger, damage, dropped
 // items, fluid simulation, tool wear, or infinite streaming. Water stays
 // where it was generated. Materials go straight into the inventory.
 // Lamps are full blocks, with at most sixteen placed lights. Lighting is
@@ -40,10 +40,14 @@ import gfx;
 
 // --- blocks and game state ----------------------------------------------------
 
-let WIDTH = 80;
-let HEIGHT = 40;
-let DEPTH = 80;
+let WIDTH = 160;
+let HEIGHT = 64;
+let DEPTH = 160;
 let VOLUME = WIDTH * HEIGHT * DEPTH;
+let OLD_WIDTH = 80;
+let OLD_HEIGHT = 40;
+let OLD_DEPTH = 80;
+let OLD_VOLUME = OLD_WIDTH * OLD_HEIGHT * OLD_DEPTH;
 let CHUNK = 16;
 let CHUNKS_X = WIDTH / CHUNK;
 let CHUNKS_Z = DEPTH / CHUNK;
@@ -321,16 +325,17 @@ fn noise(w: World&, x: f32, z: f32) -> f32 {
     a * (1.0 - v) + b * v
 }
 fn ground_height(w: World&, x: i64, z: i64) -> i64 {
-    let broad = noise(w, x / 24.0, z / 24.0);
-    let detail = noise(w, x / 8.0, z / 8.0);
+    let broad = noise(w, x / 48.0, z / 48.0);
+    let detail = noise(w, x / 16.0, z / 16.0);
     // A basin guarantees a lake; a broad ridge gives the cave a hillside.
-    let lake = max(0.0, 1.0 - sqrt((x - 23.0) * (x - 23.0) +
-                                  (z - 28.0) * (z - 28.0)) / 18.0);
-    let ridge = max(0.0, 1.0 - abs(x - 58.0) / 15.0);
+    let lake = max(0.0, 1.0 - sqrt((x - 46.0) * (x - 46.0) +
+                                  (z - 56.0) * (z - 56.0)) / 36.0);
+    let ridge = max(0.0, 1.0 - abs(x - 116.0) / 30.0);
     let terrain = 13.0 + broad * 7.0 + detail * 3.0 - lake * 11.0 + ridge * 7.0;
-    let distance = sqrt((x - 40.0) * (x - 40.0) + (z - 40.0) * (z - 40.0));
-    let clearing = clamp((distance - 8.0) / 5.0, 0.0, 1.0);
-    floor(19.0 * (1.0 - clearing) + terrain * clearing) as i64
+    let distance = sqrt((x - 80.0) * (x - 80.0) + (z - 80.0) * (z - 80.0));
+    let clearing = clamp((distance - 16.0) / 10.0, 0.0, 1.0);
+    let height = floor(19.0 * (1.0 - clearing) + terrain * clearing) as i64;
+    min(height, HEIGHT - 8)
 }
 fn highest(w: World&, x: i64, z: i64) -> i64 {
     var y = HEIGHT - 1;
@@ -357,8 +362,8 @@ fn respawn(w: World&) {
     // Search dry ground from the centre, without placing the player in a
     // trunk, a leaf canopy, a saved building, or the lake.
     for radius in 0..WIDTH / 2 {
-        for z in max(1, 40 - radius)..min(DEPTH - 1, 41 + radius) {
-            for x in max(1, 40 - radius)..min(WIDTH - 1, 41 + radius) {
+        for z in max(1, 80 - radius)..min(DEPTH - 1, 81 + radius) {
+            for x in max(1, 80 - radius)..min(WIDTH - 1, 81 + radius) {
                 let y = highest(w, x, z);
                 let b = block_at(w, cell(x, y, z));
                 if (b == GRASS || b == SAND || b == STONE) && y >= SEA && y < HEIGHT - 3 {
@@ -370,7 +375,7 @@ fn respawn(w: World&) {
             }
         }
     }
-    w.game.player = Player { feet: float3 { 40.5, 41.0, 40.5 }, .. };
+    w.game.player = Player { feet: float3 { 80.5, (HEIGHT as f32) + 1.0, 80.5 }, .. };
 }
 fn generate(w: World&, seed: u32) {
     w.game = SaveHeader { version: 1, seed: seed, .. };
@@ -402,14 +407,14 @@ fn generate(w: World&, seed: u32) {
     }
     // A walk-in tunnel starts at the clearing and slopes into the ridge.
     // Carving overlapping little spheres is easy to read and modify.
-    let entrance = ground_height(w, 46, 40);
-    for step in 22 {
-        let cx: f32 = 45.0 + step * 0.65;
+    let entrance = ground_height(w, 92, 80);
+    for step in 44 {
+        let cx: f32 = 90.0 + step * 0.65;
         let cy: f32 = entrance + 1.3 - step * 0.22;
-        let cz: f32 = 40.0 - step * 0.38;
+        let cz: f32 = 80.0 - step * 0.38;
         for y in 2..HEIGHT - 1 {
-            for z in 28..44 {
-                for x in 43..63 {
+            for z in 56..88 {
+                for x in 86..126 {
                     let d = float3 { x + 0.5 - cx, y + 0.5 - cy, z + 0.5 - cz };
                     if length_sq(d) < 3.2 { put(w, cell(x, y, z), AIR); }
                 }
@@ -418,13 +423,13 @@ fn generate(w: World&, seed: u32) {
     }
     for z in 4..DEPTH - 4 {
         for x in 4..WIDTH - 4 {
-            let clearing = abs(x - 40) < 11 && abs(z - 40) < 11;
+            let clearing = abs(x - 80) < 22 && abs(z - 80) < 22;
             if !clearing && x % 4 == 0 && z % 4 == 0 && hash(x, 5, z, seed) % 3 == 0 {
                 tree(w, x, z);
             }
         }
     }
-    tree(w, 38, 34);
+    tree(w, 76, 68);
     respawn(w);
     find_lamps(w);
     dirty_all(w);
@@ -437,6 +442,7 @@ let BODY_HEIGHT: f32 = 1.8;
 let EYE_HEIGHT:  f32 = 1.62;
 let STEP:        f32 = 1.0 / 120.0;
 let FLY_MAX_Y:   f32 = 104.0;
+let OLD_FLY_MAX_Y: f32 = 104.0;
 
 fn eye(w: World&) -> float3 { w.game.player.feet + float3 { 0.0, EYE_HEIGHT, 0.0 } }
 fn forward(w: World&) -> float3 {
@@ -770,20 +776,25 @@ fn craft_batches(w: World&, recipe: i64, all: bool) -> i64 {
 
 fn finite_f32(x: f32) -> bool { x == x && abs(x) < 1000000000.0 }
 
-fn valid_player_pose(p: Player) -> bool {
+fn valid_player_bounds(p: Player, width: i64, depth: i64, max_y: f32) -> bool {
     if !(finite_f32(p.feet.x) && finite_f32(p.feet.y) && finite_f32(p.feet.z) &&
          finite_f32(p.yaw) && finite_f32(p.pitch) && finite_f32(p.velocity)) {
         return false;
     }
-    p.feet.x >= RADIUS && p.feet.x <= WIDTH - RADIUS &&
-    p.feet.z >= RADIUS && p.feet.z <= DEPTH - RADIUS &&
-    p.feet.y >= 1.0 && p.feet.y <= FLY_MAX_Y &&
+    p.feet.x >= RADIUS && p.feet.x <= width - RADIUS &&
+    p.feet.z >= RADIUS && p.feet.z <= depth - RADIUS &&
+    p.feet.y >= 1.0 && p.feet.y <= max_y &&
     p.yaw >= -100.0 && p.yaw <= 100.0 && abs(p.pitch) <= 1.5 &&
     abs(p.velocity) <= 30.0
 }
 
-fn valid_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
-    if cells.len != VOLUME { return false; }
+fn valid_player_pose(p: Player) -> bool {
+    valid_player_bounds(p, WIDTH, DEPTH, FLY_MAX_Y)
+}
+
+fn valid_save_bounds(g: const SaveHeader&, cells: const u8[:],
+                     width: i64, height: i64, depth: i64, max_y: f32) -> bool {
+    if cells.len != width * height * depth { return false; }
     if g.version != 1 || g.tool < 0 || g.tool > 2 || g.selected < 0 || g.selected >= SLOTS {
         return false;
     }
@@ -794,11 +805,19 @@ fn valid_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
         if b == LAMP { lights++; }
     }
     if lights > MAX_LAMPS { return false; }
-    if !valid_player_pose(g.player) { return false; }
-    for z in DEPTH {
-        for x in WIDTH { if cells[z * WIDTH + x] != BEDROCK { return false; } }
+    if !valid_player_bounds(g.player, width, depth, max_y) { return false; }
+    for z in depth {
+        for x in width { if cells[z * width + x] != BEDROCK { return false; } }
     }
     true
+}
+
+fn valid_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
+    valid_save_bounds(g, cells, WIDTH, HEIGHT, DEPTH, FLY_MAX_Y)
+}
+
+fn valid_legacy_save(g: const SaveHeader&, cells: const u8[:]) -> bool {
+    valid_save_bounds(g, cells, OLD_WIDTH, OLD_HEIGHT, OLD_DEPTH, OLD_FLY_MAX_Y)
 }
 fn save_image(w: World&) -> u8[>..] {
     var image: u8[>..] = [];
@@ -812,17 +831,33 @@ fn restore(w: World&, image: const u8[:]) -> bool {
     // The header uses Goose's framed serialization; the grid is just bytes
     // of block IDs. Validate both before changing anything in the game.
     let header_size = to_bytes([SaveHeader { .. }]).len;
-    let grid_end = 4 + header_size + VOLUME;
     let clock_size = to_bytes([w.day_time]).len;
     if image.len < 4 { return false; }
+    let current_grid_end = 4 + header_size + VOLUME;
+    let old_grid_end = 4 + header_size + OLD_VOLUME;
     let legacy = image[..4] == "GSM1";
+    var old_layout = false;
     if legacy {
-        if image.len != grid_end { return false; }
-    } else if image[..4] != "GSM2" || image.len != grid_end + clock_size { return false; }
+        if image.len != old_grid_end { return false; }
+        old_layout = true;
+    } else if image[..4] != "GSM2" {
+        return false;
+    } else if image.len == current_grid_end + clock_size {
+        old_layout = false;
+    } else if image.len == old_grid_end + clock_size {
+        old_layout = true;
+    } else {
+        return false;
+    }
+    let grid_end = if old_layout { old_grid_end } else { current_grid_end };
     var header, ok = from_bytes<SaveHeader[>..]>(image[4..4 + header_size]);
     if !ok || header.len != 1 { return false; }
     let saved_blocks = image[4 + header_size..grid_end];
-    if !valid_save(header[0], saved_blocks) { return false; }
+    if old_layout {
+        if !valid_legacy_save(header[0], saved_blocks) { return false; }
+    } else if !valid_save(header[0], saved_blocks) {
+        return false;
+    }
     // The first version had no clock. Old worlds resume in the morning.
     var saved_time: f32 = 90.0;
     if !legacy {
@@ -830,11 +865,30 @@ fn restore(w: World&, image: const u8[:]) -> bool {
         if !clock_ok || clock.len != 1 || !(clock[0] >= 0.0 && clock[0] < DAY_LENGTH) { return false; }
         saved_time = clock[0];
     }
-    w.game = header[0];
+    let old_revision = w.revision;
+    if old_layout {
+        // Migrate an 80 x 40 x 80 save into the centre of the expanded map.
+        generate(w, header[0].seed);
+        for y in OLD_HEIGHT {
+            for z in OLD_DEPTH {
+                for x in OLD_WIDTH {
+                    let src = (y * OLD_DEPTH + z) * OLD_WIDTH + x;
+                    let dst = cell(x + 40, y, z + 40);
+                    w.blocks[index(dst)] = saved_blocks[src];
+                }
+            }
+        }
+        w.game = header[0];
+        w.game.player.feet.x += 40.0;
+        w.game.player.feet.z += 40.0;
+        w.revision = old_revision;
+    } else {
+        w.game = header[0];
+        for i in VOLUME { w.blocks[i] = saved_blocks[i]; }
+    }
     w.day_time = saved_time;
     w.flying = false;
     w.debris = [Debris { .. }; MAX_DEBRIS];
-    for i in VOLUME { w.blocks[i] = saved_blocks[i]; }
     if blocked(w, w.game.player.feet) { respawn(w); }
     find_lamps(w);
     dirty_all(w);
@@ -1395,6 +1449,14 @@ fn world_checksum(w: World&) -> u32 {
 fn gameplay_tests(w: World&) {
     generate(w, 123);
     let checksum = world_checksum(w);
+    assert(WIDTH == 160 && HEIGHT == 64 && DEPTH == 160 && VOLUME == 1638400);
+    assert(CHUNKS_X == 10 && CHUNKS_Z == 10);
+    assert(mc_world_volume() == VOLUME);
+    assert(ground_height(w, 80, 80) == 19);
+    assert(ground_height(w, 46, 56) < 19);
+    assert(ground_height(w, 116, 80) > 19);
+    assert(abs(w.game.player.feet.x - 80.5) < 0.01 &&
+           abs(w.game.player.feet.z - 80.5) < 0.01);
     assert(!blocked(w, w.game.player.feet));
     assert(valid_save(w.game, w.blocks));
     assert(daylight(w) == 1.0 && sun_direction(w).y > 0.0);
@@ -1555,19 +1617,86 @@ fn gameplay_tests(w: World&) {
     let bad_clock = save_image(w);
     w.day_time = 450.0;
     assert(!restore(w, bad_clock) && w.day_time == 450.0);
-    let grid_start = 4 + to_bytes([SaveHeader { .. }]).len;
-    var legacy: u8[>..] = [];
-    legacy.append(image[..grid_start + VOLUME]);
-    legacy[3] = '1';
-    assert(restore(w, legacy) && w.day_time == 90.0);
-    assert(world_checksum(w) == saved_checksum && w.game.bag == saved_bag);
     assert(!restore(w, image[..image.len - 1]));
     assert(!restore(w, image[..2]));
     image[0] = 'X';
     assert(!restore(w, image) && world_checksum(w) == saved_checksum);
     image[0] = 'G';
+    let grid_start = 4 + to_bytes([SaveHeader { .. }]).len;
     image[grid_start] = AIR;
-    assert(!restore(w, image));
+    assert(!restore(w, image) && world_checksum(w) == saved_checksum);
+
+    // Old 80 x 40 x 80 saves migrate into the centre of the expanded map.
+    generate(w, 123);
+    let probe_y = highest(w, 10, 10);
+    let probe_block = block_at(w, cell(10, probe_y, 10));
+    assert(block_at(w, cell(80, 10, 80)) != AIR);
+    var old_blocks: u8[OLD_VOLUME] = [AIR; OLD_VOLUME];
+    for z in OLD_DEPTH {
+        for x in OLD_WIDTH { old_blocks[z * OLD_WIDTH + x] = BEDROCK; }
+    }
+    old_blocks[(3 * OLD_DEPTH + 5) * OLD_WIDTH + 7] = COAL;
+    var old_game = SaveHeader { version: 1, seed: 123, .. };
+    old_game.player = Player {
+        feet: float3 { 12.5, 20.0, 13.5 },
+        velocity: 0.0, yaw: 0.25, pitch: -0.1, grounded: false };
+    old_game.bag[2] = 9;
+    old_game.bag[6] = 4;
+    old_game.tool = 2;
+    old_game.selected = 3;
+    var old_clock: f32 = 450.0;
+    var old_image: u8[>..] = [];
+    old_image.append("GSM2");
+    to_bytes([old_game], old_image);
+    old_image.append(old_blocks);
+    to_bytes([old_clock], old_image);
+    let old_rev = w.revision;
+    assert(restore(w, old_image));
+    assert(valid_save(w.game, w.blocks));
+    assert(block_at(w, cell(47, 3, 45)) == COAL);
+    assert(block_at(w, cell(40, 0, 40)) == BEDROCK);
+    assert(block_at(w, cell(80, 10, 80)) == AIR);
+    assert(block_at(w, cell(10, probe_y, 10)) == probe_block);
+    assert(abs(w.game.player.feet.x - 52.5) < 0.001 &&
+           abs(w.game.player.feet.y - 20.0) < 0.001 &&
+           abs(w.game.player.feet.z - 53.5) < 0.001);
+    assert(w.game.seed == 123 && w.game.tool == 2 && w.game.selected == 3 &&
+           w.game.bag[2] == 9 && w.game.bag[6] == 4);
+    assert(w.day_time == 450.0 && !w.flying);
+    assert(w.revision == old_rev + 1);
+
+    // The clockless GSM1 image migrates from the same old grid.
+    var old_legacy: u8[>..] = [];
+    old_legacy.append("GSM1");
+    to_bytes([old_game], old_legacy);
+    old_legacy.append(old_blocks);
+    w.day_time = 200.0;
+    w.flying = true;
+    assert(restore(w, old_legacy));
+    assert(w.day_time == 90.0 && !w.flying);
+    assert(block_at(w, cell(47, 3, 45)) == COAL);
+    assert(abs(w.game.player.feet.x - 52.5) < 0.001 &&
+           abs(w.game.player.feet.z - 53.5) < 0.001);
+    // Bad legacy data leaves the live world untouched.
+    let before_bad = world_checksum(w);
+    let before_time = w.day_time;
+    old_blocks[0] = AIR;
+    var bad_legacy: u8[>..] = [];
+    bad_legacy.append("GSM1");
+    to_bytes([old_game], bad_legacy);
+    bad_legacy.append(old_blocks);
+    assert(!restore(w, bad_legacy) && world_checksum(w) == before_bad &&
+           w.day_time == before_time);
+    old_blocks[0] = BEDROCK;
+    old_clock = -1.0;
+    var bad_old_clock: u8[>..] = [];
+    bad_old_clock.append("GSM2");
+    to_bytes([old_game], bad_old_clock);
+    bad_old_clock.append(old_blocks);
+    to_bytes([old_clock], bad_old_clock);
+    assert(!restore(w, bad_old_clock) && world_checksum(w) == before_bad &&
+           w.day_time == before_time);
+    assert(!restore(w, old_legacy[..old_legacy.len - 1]));
     // Revisioned snapshot and transactional batch apply.
     generate(w, 123);
     w.revision = 7;
@@ -1585,6 +1714,16 @@ fn gameplay_tests(w: World&) {
     assert(apply_world_edits(w, w.revision, floor_xyz, air_block) == -5);
     let bad_block: u8[1] = [99];
     assert(apply_world_edits(w, w.revision, one_xyz, bad_block) == -3);
+    let oob_x: i32[3] = [160, 5, 10];
+    let oob_y: i32[3] = [10, 64, 10];
+    let oob_z: i32[3] = [10, 5, 160];
+    assert(apply_world_edits(w, w.revision, oob_x, stone_block) == -2);
+    assert(apply_world_edits(w, w.revision, oob_y, stone_block) == -2);
+    assert(apply_world_edits(w, w.revision, oob_z, stone_block) == -2);
+    let edge_xyz: i32[3] = [159, 63, 159];
+    let edge_rev = w.revision;
+    assert(apply_world_edits(w, edge_rev, edge_xyz, stone_block) == edge_rev + 1);
+    assert(block_at(w, cell(159, 63, 159)) == STONE);
     let empty_xyz: i32[3] = [10, 39, 10];
     let apply_rev = w.revision;
     assert(apply_world_edits(w, apply_rev, empty_xyz, stone_block) == apply_rev + 1);
@@ -1994,6 +2133,10 @@ fn close_game(s: Session&) {
         s.opened = false;
         s.running = false;
     }
+}
+
+export "mc_world_volume" fn mc_world_volume() -> i64 {
+    return VOLUME;
 }
 
 export "mc_session_bytes" fn session_bytes() -> i64 {
