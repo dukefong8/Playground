@@ -131,17 +131,20 @@
             (throw e)))))))
 
 (defn serve-tasks!
-  "Service run-on-main! tasks on this thread until interrupted."
-  []
-  (let [run (start-run!)]
-    (try
-      (loop []
-        (let [task (.take (:queue run))]
-          (execute-main-task! task)
-          (recur)))
-      (catch InterruptedException _ nil)
-      (finally
-        (close-run! run)))))
+  "Service run-on-main! tasks on this thread until interrupted. Optional
+   :on-start hook runs once the task loop is registered as active."
+  ([] (serve-tasks! {}))
+  ([{:keys [on-start]}]
+   (let [run (start-run!)]
+     (try
+       (when on-start (on-start))
+       (loop []
+         (let [task (.take (:queue run))]
+           (execute-main-task! task)
+           (recur)))
+       (catch InterruptedException _ nil)
+       (finally
+         (close-run! run))))))
 
 (defn running?
   "True while the frame loop in this process is running."

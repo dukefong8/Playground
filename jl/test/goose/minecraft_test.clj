@@ -516,19 +516,22 @@
                                      @release
                                      {:frame 1 :flags {:running true}})
                                  {:frame n :flags {:running false}})))]
-      (let [loop-fut (future (control/run! {:seed 10 :frames 2}))
-            worker (future
-                     (try
-                       (.setName (Thread/currentThread) "main")
-                       (control/run-on-main! (fn [] (Thread/currentThread)))
-                       (catch Throwable t t)))]
+      (let [loop-fut (future (control/run! {:seed 10 :frames 2}))]
         (is (deref entered 1000 false))
-        (Thread/sleep 50)
-        (deliver release true)
-        (let [ran-on (deref worker 2000 :timeout)]
-          (is (identical? ran-on @owner))
-          (is (not (identical? ran-on (Thread/currentThread))))
-          (is (not= :timeout (deref loop-fut 2000 :timeout))))))))
+        (let [attempting (promise)
+              worker (future
+                       (try
+                         (deliver attempting true)
+                         (.setName (Thread/currentThread) "main")
+                         (control/run-on-main! (fn [] (Thread/currentThread)))
+                         (catch Throwable t t)))]
+          (is (deref attempting 1000 false))
+          (Thread/sleep 80)
+          (deliver release true)
+          (let [ran-on (deref worker 2000 :timeout)]
+            (is (identical? ran-on @owner))
+            (is (not (identical? ran-on (Thread/currentThread))))
+            (is (not= :timeout (deref loop-fut 2000 :timeout)))))))))
 
 (deftest queued-task-cancelled-on-interrupt
   (let [entered (promise)
@@ -544,21 +547,26 @@
                                      @release
                                      {:frame 1 :flags {:running true}})
                                  {:frame n :flags {:running false}})))]
-      (let [loop-fut (future (control/run! {:seed 10 :frames 2}))
-            attempting (promise)
-            worker (future
-                     (deliver attempting true)
-                     (try
-                       (control/run-on-main! (fn [] (reset! ran true) :ok))
-                       (catch InterruptedException e :interrupted)
-                       (catch Throwable t t)))]
+      (let [loop-fut (future (control/run! {:seed 10 :frames 2}))]
         (is (deref entered 1000 false))
-        (is (deref attempting 1000 false))
-        (Thread/sleep 80)
-        (future-cancel worker)
-        (deliver release true)
-        (deref loop-fut 2000 :timeout)
-        (is (false? @ran))))))
+        (let [attempting (promise)
+              outcome (promise)
+              worker (Thread.
+                      (fn []
+                        (deliver attempting true)
+                        (deliver outcome
+                                 (try
+                                   (control/run-on-main! (fn [] (reset! ran true) :ok))
+                                   (catch InterruptedException e :interrupted)
+                                   (catch Throwable t t)))))]
+          (.start worker)
+          (is (deref attempting 1000 false))
+          (Thread/sleep 80)
+          (.interrupt worker)
+          (is (= :interrupted (deref outcome 1000 :timeout)))
+          (deliver release true)
+          (deref loop-fut 2000 :timeout)
+          (is (false? @ran)))))))
 
 (deftest loop-shutdown-fails-pending-tasks-and-clears-queue
   (let [entered (promise)
@@ -738,6 +746,100 @@
             (is (= :done (:value result)) (str "result: " result))
             (is (true? (:running result)) (str "result: " result))
             (is (= 20000 (:frame final)))
+            (is (not (fs/exists? port-file))))
+          (finally
+            (delete-tree! dir)))))))
+
+(deftest concurrent-builder-and-flyer
+  (preserve-png
+    (fn []
+      (let [dir "test/target/mc_concurrent"
+            port-file (str dir "/port")
+            helper
+            (future
+              (let [clients (atom [])]
+                (try
+                  (loop [n 0]
+                    (when (and (< n 1000)
+                               (or (not (fs/exists? port-file))
+                                   (str/blank? (slurp port-file))))
+                      (Thread/sleep 10)
+                      (recur (inc n))))
+                  (let [port (parse-long (str/trim (slurp port-file)))
+                        open-client (fn []
+                                      (let [c (nrepl/connect "127.0.0.1" port)
+                                            session (nrepl/new-session c)]
+                                        (swap! clients conj c)
+                                        [c session]))
+                        [c1 s1] (open-client)
+                        [c2 s2] (open-client)
+                        flyer (future
+                                (try
+                                  (loop [i 0
+                                         runs []]
+                                    (if (< i 5)
+                                      (recur (inc i)
+                                             (conj runs
+                                                   (nrepl-eval
+                                                    c1 s1
+                                                    (str "(do (require '[goose.minecraft.player :as player]) "
+                                                         "(player/fly! {:x 40.5 :y 60.0 :z 40.5 "
+                                                         ":yaw 0.0 :pitch -0.2}) "
+                                                         "(goose.minecraft.server/running?))")
+                                                    5000)))
+                                      {:runs runs}))
+                                  (catch Throwable t {:error (str t)})))
+                        builder (future
+                                  (try
+                                    (nrepl-eval
+                                     c2 s2
+                                     (str "(do (require '[goose.minecraft.world :as world]) "
+                                          "(let [snap (world/snapshot) "
+                                          "rev (:revision snap) "
+                                          "new-rev (world/apply-edits! "
+                                          "rev [{:x 12 :y 6 :z 12 :block :stone}]) "
+                                          "stale (try (world/apply-edits! "
+                                          "rev [{:x 12 :y 6 :z 12 :block :water}]) "
+                                          "nil (catch clojure.lang.ExceptionInfo e "
+                                          "(:error (ex-data e)))) "
+                                          "block (world/block-at "
+                                          "(world/snapshot) 12 6 12)] "
+                                          "{:new-rev new-rev :stale stale :block block "
+                                          ":running (goose.minecraft.server/running?)}))")
+                                     5000)
+                                    (catch Throwable t {:error (str t)})))]
+                    {:fly (deref flyer 10000 :timeout)
+                     :build (deref builder 10000 :timeout)})
+                  (catch Throwable t
+                    {:error (str t)})
+                  (finally
+                    (doseq [c @clients]
+                      (try (nrepl/close c) (catch Throwable _ nil)))))))]
+        (try
+          (delete-tree! dir)
+          (fs/create-dirs dir)
+          (let [start! @(requiring-resolve 'goose.minecraft.server/start!)
+                final (start! {:seed 10 :frames 30000 :pause-on-blur? false
+                               :nrepl-port 0 :nrepl-port-file port-file})
+                result (deref helper 15000 :helper-timeout)
+                fly-result (when (map? result) (:fly result))
+                build-result (when (map? result) (:build result))
+                pose-y (get-in final [:pose :y])]
+            (is (map? result) (str "helper: " result))
+            (is (nil? (:error result)) (str "helper: " result))
+            (is (map? fly-result) (str "fly: " fly-result))
+            (is (nil? (:error fly-result)) (str "fly: " fly-result))
+            (is (every? true? (:runs fly-result)) (str "fly: " fly-result))
+            (is (map? build-result) (str "build: " build-result))
+            (is (nil? (:error build-result)) (str "build: " build-result))
+            (is (integer? (:new-rev build-result)) (str "build: " build-result))
+            (is (= :stale-world (:stale build-result)) (str "build: " build-result))
+            (is (= :stone (:block build-result)) (str "build: " build-result))
+            (is (true? (:running build-result)) (str "build: " build-result))
+            (is (= 30000 (:frame final)))
+            (is (and (number? pose-y)
+                     (< (Math/abs (- pose-y 60.0)) 0.01))
+                (str "final pose: " (pr-str (:pose final))))
             (is (not (fs/exists? port-file))))
           (finally
             (delete-tree! dir)))))))

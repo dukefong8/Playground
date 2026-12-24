@@ -12,7 +12,7 @@ Run the test suite JIT (the task explicitly enables Guardrails):
 jolt test
 ```
 
-Expected result: `Ran 146 tests. 920 assertions passed, 0 failures, 0 errors.`
+Expected result: `Ran 146 tests. 933 assertions passed, 0 failures, 0 errors.`
 That covers the Guardrails and Truss tests, the `superv.async` and
 `partial-cps` integrations this project adds on top of them — see
 [superv.async on Jolt](#supervasync-on-jolt) — and the goose export-ABI
@@ -25,7 +25,7 @@ To build the optimized binary without Guardrails, run the opt task
 jolt opt
 ```
 
-Expected result: `Ran 104 tests. 771 assertions passed, 0 failures, 0 errors.`
+Expected result: `Ran 104 tests. 784 assertions passed, 0 failures, 0 errors.`
 Guardrails-specific behavior specs are excluded in this mode, along with the
 bootstrap, shim, and dep-loading tests that require Guardrails namespaces —
 those sources break Jolt's `--opt` DCE reader, so the opt runner leaves
@@ -36,6 +36,82 @@ validation code during macro expansion. Jolt 0.8.6's AOT cache can reuse a
 namespace compiled with different Guardrails settings, leaving checks disabled
 even when `GUARDRAILS_ENABLED=true`. Compiling from source on each test run
 ensures the test configuration takes effect without deleting the shared cache.
+
+## Minecraft host session
+
+`src/goose/minecraft.clj`, `goose.minecraft.runtime`,
+`goose.minecraft.repl`, and `goose.minecraft.filewatch` are the Jolt port of
+the Babashka host-driven Goose session in `../bb/src/goose/minecraft/`. The
+game runs on the main thread, the nREPL server on a background thread, and
+the frame loop reloads changed namespaces with `jolt.reload`; a small polling
+watcher stands in for `babashka.filewatcher`.
+
+```sh
+jolt minecraft-lib   # rebuild ../gs/libminecraft.dylib
+jolt minecraft-test  # headless suite: 50 tests, 237 assertions
+jolt nrepl-server    # run the game with an embedded nREPL server
+```
+
+`jolt nrepl-server` supports `--no-game`, `--seed N`, `--frames N`,
+`--pause-on-blur`, `--port N`, `--nrepl-port N`, and `--port-file PATH`.
+The Jolt FFI lays out the `Controls` (52 bytes) and `FrameState` (56 bytes)
+structs as natural layouts matching the packed `gs/minecraft.h` ABI, and
+passes by-value structs as pointers with a leading destination pointer for
+struct results. The runtime stays out of reloads so an active native session
+survives wrapper edits. `goose.minecraft.runtime` owns the native session
+handle; nREPL code uses `goose.minecraft.control`, `world`, and `player`
+instead of reaching for a session accessor.
+
+### World and player APIs
+
+`goose.minecraft.world` provides immutable snapshots and revision-guarded
+atomic batch edits, while `goose.minecraft.player` provides pose observation
+and explicit flight mode. Both submit work to the game loop's owner thread
+through `goose.minecraft.control/run-on-main!`.
+
+```clojure
+(require '[goose.minecraft.world :as world]
+         '[goose.minecraft.player :as player])
+
+(let [snap (world/snapshot)
+      new-rev (world/apply-edits! (:revision snap)
+                 [{:x 12 :y 6 :z 12 :block :stone}])]
+  (println new-rev (world/block-at (world/snapshot) 12 6 12)))
+;; => 1 :stone
+
+(player/fly! {:x 40.5 :y 60.0 :z 40.5 :yaw 0.0 :pitch -0.2})
+(player/pose) ; => latest observed FrameState pose, y is 60.0 while flying
+(player/land!)
+```
+
+`world/snapshot` returns the block byte array with its revision;
+`world/block-at`, `world/surface-y`, and `world/region` read it without
+touching Goose. `world/apply-edits!` validates edits against the expected
+revision and fails atomically with `:stale-world`, `:world-out-of-bounds`,
+`:invalid-block`, `:bedrock-floor`, `:lamp-limit`, `:player-blocked`,
+`:too-many-edits`, or `:malformed-edits`. `player/fly!` enters flight mode
+within the `y <= 104` envelope and suspends walk physics until
+`player/land!`; both throw `:invalid-pose` for NaN or out-of-envelope poses.
+
+Build the optimized standalone game binary with `gs/minecraft.goose`
+statically linked and an embedded streaming nREPL server (no hot reload):
+
+```sh
+jolt minecraft-opt
+./target/release/jl-minecraft --seed 123 --frames 120  # or no args to play
+bb repl --connect                                      # from the launch dir
+```
+
+`minecraft-opt` builds `target/native/libminecraft_goose.a` from
+`../gs/minecraft.goose` plus the Goose gfx static archives, then builds
+`goose.minecraft.server` with `--opt`. The resulting
+`target/release/jl-minecraft` does not load `../gs/libminecraft.dylib` at
+runtime; its native symbols are linked into the binary via `:jolt/native`
+static specs. The embedded server binds an ephemeral port by default and
+writes it to `.nrepl-port`; pass `--port N` or `--port-file PATH` to
+override. Evals control the game through `goose.minecraft.server/hold!`,
+`send!`, `state`, `world`, and `player`; unlike `jolt nrepl-server`, it has
+no file watcher or `jolt.reload` support.
 
 ## Profiling the async backends
 

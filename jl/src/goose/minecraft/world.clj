@@ -18,9 +18,6 @@
 (defrecord WorldSnapshot
   [revision x0 y0 z0 width height depth blocks])
 
-(defn- invalid! [message data]
-  (throw (ex-info message (assoc data :error (:error data)))))
-
 (defn- snapshot-value
   [revision x0 y0 z0 w h d blocks]
   (->WorldSnapshot revision x0 y0 z0 w h d blocks))

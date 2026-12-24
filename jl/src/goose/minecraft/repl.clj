@@ -17,6 +17,7 @@
   (:require [clojure.string :as str]
             [goose.minecraft.control :as control]
             [goose.minecraft.filewatch :as fw]
+            [jolt.fs :as fs]
             [jolt.nrepl :as nrepl]
             [jolt.reload :as rr]))
 
@@ -117,12 +118,20 @@
    Returns the final FrameState."
   [opts]
   (let [dirs (vec (or (:reload-dirs opts) ["src"]))
-        output (or (:reload-output opts) :quieter)]
+        output (or (:reload-output opts) :quieter)
+        user-on-start (:on-start opts)
+        user-on-stop (:on-stop opts)]
     (control/run!
      (assoc opts
             :resolve-step? true
-            :on-start (fn [] (watch! {:dirs dirs :output output}))
-            :on-stop stop-watch!))))
+            :on-start (fn []
+                        (watch! {:dirs dirs :output output})
+                        (when user-on-start (user-on-start)))
+            :on-stop (fn []
+                       (try
+                         (when user-on-stop (user-on-stop))
+                         (finally
+                           (stop-watch!))))))))
 
 (defn start!
   "Start an nREPL server and run the game loop on this thread.
@@ -142,11 +151,21 @@
             {:error :wrong-thread})))
   (let [port (or (:nrepl-port opts) 0)
         port-file (:nrepl-port-file opts ".nrepl-port")
-        stop-server (nrepl/start port []
-                                  {:port-file (when port-file (str port-file))})]
+        write-port? (boolean port-file)
+        stop-server (nrepl/start port [] {:port-file nil})
+        bound-port (-> stop-server meta :port)
+        user-on-start (:on-start opts)
+        on-start (fn []
+                   (when write-port?
+                     (spit (str port-file) (str bound-port)))
+                   (when user-on-start (user-on-start)))]
     (try
-      (run! (dissoc opts :nrepl-port :nrepl-port-file))
+      (run! (assoc (dissoc opts :nrepl-port :nrepl-port-file)
+                   :on-start on-start))
       (finally
+        (when write-port?
+          (try (fs/delete-if-exists (str port-file))
+               (catch Throwable _ nil)))
         (stop-server)))))
 
 (defn serve-tasks!
@@ -162,11 +181,18 @@
         port-file (if (contains? opts :nrepl-port-file)
                     (:nrepl-port-file opts)
                     ".nrepl-port")
-        stop-server (nrepl/start port []
-                                  {:port-file (when port-file (str port-file))})]
+        write-port? (boolean port-file)
+        stop-server (nrepl/start port [] {:port-file nil})
+        bound-port (-> stop-server meta :port)]
     (try
-      (control/serve-tasks!)
+      (control/serve-tasks!
+       {:on-start (fn []
+                    (when write-port?
+                      (spit (str port-file) (str bound-port))))})
       (finally
+        (when write-port?
+          (try (fs/delete-if-exists (str port-file))
+               (catch Throwable _ nil)))
         (stop-server)))))
 
 (defn- parse-int [s]

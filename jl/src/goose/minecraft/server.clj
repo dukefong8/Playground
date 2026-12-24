@@ -9,6 +9,7 @@
             [goose.minecraft.control :as control]
             [goose.minecraft.player]
             [goose.minecraft.world]
+            [jolt.fs :as fs]
             [jolt.nrepl :as nrepl]))
 
 (def hold! control/hold!)
@@ -43,11 +44,21 @@
             {:error :wrong-thread})))
   (let [port (or (:nrepl-port opts) 0)
         port-file (:nrepl-port-file opts ".nrepl-port")
-        stop-server (nrepl/start port []
-                                  {:port-file (when port-file (str port-file))})]
+        write-port? (boolean port-file)
+        stop-server (nrepl/start port [] {:port-file nil})
+        bound-port (-> stop-server meta :port)
+        user-on-start (:on-start opts)
+        on-start (fn []
+                   (when write-port?
+                     (spit (str port-file) (str bound-port)))
+                   (when user-on-start (user-on-start)))]
     (try
-      (run! (dissoc opts :nrepl-port :nrepl-port-file))
+      (run! (assoc (dissoc opts :nrepl-port :nrepl-port-file)
+                   :on-start on-start))
       (finally
+        (when write-port?
+          (try (fs/delete-if-exists (str port-file))
+               (catch Throwable _ nil)))
         (stop-server)))))
 
 (defn serve-tasks!
@@ -62,11 +73,18 @@
         port-file (if (contains? opts :nrepl-port-file)
                     (:nrepl-port-file opts)
                     ".nrepl-port")
-        stop-server (nrepl/start port []
-                                  {:port-file (when port-file (str port-file))})]
+        write-port? (boolean port-file)
+        stop-server (nrepl/start port [] {:port-file nil})
+        bound-port (-> stop-server meta :port)]
     (try
-      (control/serve-tasks!)
+      (control/serve-tasks!
+       {:on-start (fn []
+                    (when write-port?
+                      (spit (str port-file) (str bound-port))))})
       (finally
+        (when write-port?
+          (try (fs/delete-if-exists (str port-file))
+               (catch Throwable _ nil)))
         (stop-server)))))
 
 (defn- parse-int [s]
