@@ -78,6 +78,9 @@
   [:pointer :int64
    [:by-value [:struct [[:data :pointer] [:len :int64]]]]
    [:by-value [:struct [[:data :pointer] [:len :int64]]]]] :int64)
+(ffi/defcfn ^:private mc-player-fly "mc_player_fly"
+  [:pointer :float :float :float :float :float] :int64)
+(ffi/defcfn ^:private mc-player-land "mc_player_land" [:pointer] :int64)
 
 (defonce ^:private active-session (atom false))
 (defonce ^:private active-session-ref (atom nil))
@@ -237,3 +240,25 @@
               (if (neg? result)
                 (throw (world-apply-error result))
                 result))))))))
+
+(defn player-fly!
+  "Set the externally controlled flying pose on the owner thread."
+  [x y z yaw pitch]
+  (let [s (current-session!)
+        code (mc-player-fly (:ptr s)
+                            (double x) (double y) (double z)
+                            (double yaw) (double pitch))]
+    (when (neg? code)
+      (throw (ex-info "invalid flight pose"
+                      {:error :invalid-pose :code code})))
+    nil))
+
+(defn player-land!
+  "Clear flight mode and leave walk physics in charge on the owner thread."
+  []
+  (let [s (current-session!)
+        code (mc-player-land (:ptr s))]
+    (when (neg? code)
+      (throw (ex-info "invalid flight state"
+                      {:error :invalid-pose :code code})))
+    nil))

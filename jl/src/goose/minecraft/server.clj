@@ -7,6 +7,8 @@
   (:refer-clojure :exclude [run!])
   (:require [clojure.string :as str]
             [goose.minecraft.control :as control]
+            [goose.minecraft.player]
+            [goose.minecraft.world]
             [jolt.nrepl :as nrepl]))
 
 (def hold! control/hold!)
