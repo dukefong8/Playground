@@ -215,7 +215,8 @@ struct Controls_g {
     uint8_t mouse_right_pressed_g;
     uint8_t mouse_middle_down_g;
     uint8_t mouse_middle_pressed_g;
-    uint8_t gs_pad0[2];
+    uint8_t fly_pressed_g;
+    uint8_t gs_pad0[1];
 };
 
 typedef struct { uint8_t e[7]; } a7_u8;
@@ -234,7 +235,7 @@ struct SaveHeader_g {
     int32_t selected_g;
 };
 
-typedef struct { uint8_t e[256000]; } a256000_u8;
+typedef struct { uint8_t e[1638400]; } a1638400_u8;
 
 typedef struct { vec4_g_f32 e[16]; } a16_vec4_g_f32;
 
@@ -250,13 +251,13 @@ struct Debris_g {
 
 typedef struct { Debris_g e[48]; } a48_Debris_g;
 
-typedef struct { int64_t e[6400]; } a6400_i64;
+typedef struct { int64_t e[25600]; } a25600_i64;
 
-typedef struct { uint8_t e[25]; } a25_b;
+typedef struct { uint8_t e[100]; } a100_b;
 
 struct World_g {
     SaveHeader_g game_g;
-    a256000_u8 blocks_g;
+    a1638400_u8 blocks_g;
     float day_time_g;
     a16_vec4_g_f32 lamps_g;
     int64_t lamp_count_g;
@@ -264,8 +265,8 @@ struct World_g {
     float message_time_g;
     a48_Debris_g debris_g;
     int64_t next_debris_g;
-    a6400_i64 column_top_g;
-    a25_b dirty_chunks_g;
+    a25600_i64 column_top_g;
+    a100_b dirty_chunks_g;
     int64_t revision_g;
     uint8_t flying_g;
 };
@@ -292,7 +293,7 @@ struct ChunkMesh_g {
     int64_t count_g;
 };
 
-typedef struct { ChunkMesh_g e[25]; } a25_ChunkMesh_g;
+typedef struct { ChunkMesh_g e[100]; } a100_ChunkMesh_g;
 
 struct Renderer_g {
     gfx_Texture_g3 atlas_g;
@@ -302,7 +303,7 @@ struct Renderer_g {
     gfx_Pipeline_g3 hud_pipeline_g;
     gfx_Buffer_g3 hud_buffer_g;
     gfx_Buffer_g3 debris_buffer_g;
-    a25_ChunkMesh_g chunks_g;
+    a100_ChunkMesh_g chunks_g;
 };
 
 typedef struct Play_g Play_g;
@@ -336,6 +337,10 @@ typedef struct { vec2_g_f32 e[8]; } a8_vec2_g_f32;
 
 typedef struct { SaveHeader_g e[1]; } a1_SaveHeader_g;
 
+typedef struct { uint8_t e[256000]; } a256000_u8;
+
+typedef struct { float e[1]; } a1_f32;
+
 typedef struct { int32_t e[3]; } a3_i32;
 
 typedef struct { uint8_t e[1]; } a1_u8;
@@ -347,8 +352,6 @@ typedef struct { int32_t e[2]; } a2_i32;
 typedef struct { int32_t e[6]; } a6_i32;
 
 typedef struct { uint8_t e[2]; } a2_u8;
-
-typedef struct { float e[1]; } a1_f32;
 
 typedef struct gfx_SamplerDesc_g3 gfx_SamplerDesc_g3;
 struct gfx_SamplerDesc_g3 {
@@ -548,6 +551,7 @@ extern "C" {
 #endif
 void goose_init(int argc, char **argv);
 void goose_exit(void);
+gs_i64 mc_world_volume(void);
 gs_i64 mc_session_bytes(void);
 uint8_t mc_open(r_Session_g gs_export_arg0, gs_u32 gs_export_arg1, gs_i64 gs_export_arg2, uint8_t gs_export_arg3);
 FrameState_g mc_step(r_Session_g gs_export_arg0_2, Controls_g gs_export_arg1_2);

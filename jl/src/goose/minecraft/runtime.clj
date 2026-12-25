@@ -62,6 +62,7 @@
 (ffi/defcfn ^:private goose-init "goose_init" [:int :pointer] :void)
 (ffi/defcfn ^:private goose-exit "goose_exit" [] :void)
 (ffi/defcfn ^:private session-bytes "mc_session_bytes" [] :int64)
+(ffi/defcfn ^:private mc-world-volume "mc_world_volume" [] :int64)
 (ffi/defcfn ^:private mc-open "mc_open"
   [:pointer :uint32 :int64 :uint8] :uint8)
 ;; Pointer/in-out exports avoid marshalling the packed structs by value
@@ -207,17 +208,18 @@
   []
   (let [s (current-session!)]
     (ffi/with-arena [a]
-      (let [buf (ffi/alloc a 256000)
+      (let [volume (mc-world-volume)
+            buf (ffi/alloc a volume)
             rev-cell (ffi/alloc a 8)]
         (ffi/with-layout [sp slice-layout]
           (ffi/write-field sp slice-layout :data buf)
-          (ffi/write-field sp slice-layout :len 256000)
+          (ffi/write-field sp slice-layout :len volume)
           (let [n (mc-world-snapshot (:ptr s) sp rev-cell)]
             (when (neg? n)
               (throw (ex-info "world snapshot failed"
                               {:error :world-snapshot-failed :code n})))
             [(ffi/read rev-cell :int64 0)
-             (ffi/read-array buf 256000)]))))))
+             (ffi/read-array buf volume)]))))))
 
 (defn world-apply!
   "Apply a validated batch on the owner thread. Returns the new revision."

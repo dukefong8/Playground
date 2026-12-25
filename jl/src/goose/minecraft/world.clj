@@ -3,10 +3,10 @@
   (:require [goose.minecraft.control :as control]
             [goose.minecraft.runtime :as runtime]))
 
-(def width 80)
-(def height 40)
-(def depth 80)
-(def volume 256000)
+(def width 160)
+(def height 64)
+(def depth 160)
+(def volume 1638400)
 (def max-edits 4096)
 
 (def block-keywords

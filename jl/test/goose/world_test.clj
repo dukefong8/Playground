@@ -34,20 +34,34 @@
     (catch clojure.lang.ExceptionInfo e
       (ex-data e))))
 
+(deftest world-dimensions
+  (is (= 160 world/width))
+  (is (= 64 world/height))
+  (is (= 160 world/depth))
+  (is (= 1638400 world/volume)))
+
 (deftest snapshot-pure-helpers
   (with-running-game
     (fn []
       (let [snap (world/snapshot)
             region (world/region snap 10 5 10 3 4 5)]
+        (is (= 1638400 (alength ^bytes (:blocks snap))))
         (is (integer? (:revision snap)))
         (is (= (class (byte-array 0)) (class (:blocks snap))))
         (is (keyword? (world/block-at snap 10 5 10)))
+        (is (= :bedrock (world/block-at snap 0 0 0)))
+        (is (keyword? (world/block-at snap 159 63 159)))
+        (is (= :bedrock (world/block-at snap 159 0 159)))
+        (is (integer? (world/surface-y snap 159 159)))
         (is (nil? (world/block-at snap -1 0 0)))
-        (is (nil? (world/block-at snap 80 0 0)))
-        (is (integer? (world/surface-y snap 40 40)))
-        (is (>= (world/surface-y snap 40 40) 0))
+        (is (nil? (world/block-at snap 160 0 0)))
+        (is (nil? (world/block-at snap 0 64 0)))
+        (is (nil? (world/block-at snap 0 0 160)))
+        (is (integer? (world/surface-y snap 80 80)))
+        (is (>= (world/surface-y snap 80 80) 0))
         (is (nil? (world/surface-y snap -1 0)))
-        (is (nil? (world/surface-y snap 80 0)))
+        (is (nil? (world/surface-y snap 160 0)))
+        (is (nil? (world/surface-y snap 0 160)))
         (is (= (world/block-at snap 10 5 10)
                (world/block-at region 10 5 10)))
         (is (nil? (world/block-at region 9 5 10)))))))
@@ -69,9 +83,16 @@
         (is (= :invalid-block
                (:error (error-data
                         #(world/apply-edits! r1 [{:x 10 :y 5 :z 10 :block :nope}])))))
-        (is (= :world-out-of-bounds
-               (:error (error-data
-                        #(world/apply-edits! r1 [{:x 80 :y 5 :z 10 :block :stone}])))))
+        (doseq [edit [{:x 160 :y 5 :z 10 :block :stone}
+                      {:x 10 :y 64 :z 10 :block :stone}
+                      {:x 10 :y 5 :z 160 :block :stone}
+                      {:x -1 :y 5 :z 10 :block :stone}]]
+          (is (= :world-out-of-bounds
+                 (:error (error-data #(world/apply-edits! r1 [edit]))))
+              (str edit)))
+        (let [r2 (world/apply-edits! r1 [{:x 159 :y 63 :z 159 :block :stone}])]
+          (is (= (inc r1) r2))
+          (is (= :stone (world/block-at (world/snapshot) 159 63 159))))
         (is (= :too-many-edits
                (:error (error-data
                         #(world/apply-edits! r1
