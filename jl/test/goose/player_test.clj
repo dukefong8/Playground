@@ -47,7 +47,7 @@
       (let [pose0 (:pose (control/state))]
         (player/fly! {:x (:x pose0) :y 60.0 :z (:z pose0)
                       :yaw 0.0 :pitch -0.2})
-        (control/hold! #{:space :w})
+        (control/hold! nil)
         (is (wait-until
              #(let [p (:pose (control/state))]
                 (and p (approx= 60.0 (:y p) 0.01)))
@@ -61,12 +61,31 @@
             (is (approx= (:x pose0) (:x pose) 0.01))
             (is (approx= (:z pose0) (:z pose) 0.01))
             (is (false? (get-in state [:flags :grounded])))))
-        (control/hold! nil)
-        (player/land!)
+        ;; Held movement controls fly instead of walking.
+        (control/hold! #{:space :w})
         (is (wait-until
              #(let [p (:pose (control/state))]
-                (and p (< (:y p) 59.0)))
-             2000))
+                (and p (> (:y p) 60.5)))
+             1500))
+        (let [pose (:pose (control/state))]
+          (is (> (:y pose) 60.5))
+          (is (approx= (:x pose0) (:x pose) 0.05))
+          (is (< (:z pose) (- (:z pose0) 0.5)))
+          (is (false? (get-in (control/state) [:flags :grounded]))))
+        (control/hold! nil)
+        (Thread/sleep 50)
+        (let [before (:pose (control/state))]
+          (Thread/sleep 80)
+          (let [after (:pose (control/state))]
+            (is (approx= (:x before) (:x after) 0.05))
+            (is (approx= (:y before) (:y after) 0.05))
+            (is (approx= (:z before) (:z after) 0.05))))
+        (let [peak (:y (:pose (control/state)))]
+          (player/land!)
+          (is (wait-until
+               #(let [p (:pose (control/state))]
+                  (and p (< (:y p) (- peak 0.5))))
+               2000)))
         (player/fly! {:x (:x pose0) :y (:y pose0) :z (:z pose0)
                       :yaw (:yaw pose0) :pitch (:pitch pose0)})
         (Thread/sleep 50)
@@ -75,11 +94,23 @@
              #(get-in (control/state) [:flags :grounded])
              2000))))))
 
+(deftest fly-accepts-top-of-envelope
+  (with-running-game
+    (fn []
+      (player/fly! {:x 40.5 :y 192.0 :z 40.5 :yaw 0.0 :pitch 0.0})
+      (is (wait-until
+           #(let [p (:pose (control/state))]
+              (and p (approx= 192.0 (:y p) 0.01)))
+           1000))
+      (player/land!))))
+
 (deftest fly-rejects-invalid-pose
   (with-running-game
     (fn []
-      (doseq [bad [{:x 40.5 :y 105.0 :z 40.5 :yaw 0.0 :pitch 0.0}
+      (doseq [bad [{:x 40.5 :y 193.0 :z 40.5 :yaw 0.0 :pitch 0.0}
                    {:x 40.5 :y 60.0 :z 40.5 :yaw 0.0 :pitch 1.6}
+                   {:x 160.0 :y 60.0 :z 40.5 :yaw 0.0 :pitch 0.0}
+                   {:x 40.5 :y 60.0 :z 160.0 :yaw 0.0 :pitch 0.0}
                    {:x ##NaN :y 60.0 :z 40.5 :yaw 0.0 :pitch 0.0}]]
         (let [data (try
                      (player/fly! bad)

@@ -51,7 +51,8 @@
      :pointer-active false
      :mouse-left-down false :mouse-left-pressed false
      :mouse-right-down false :mouse-right-pressed false
-     :mouse-middle-down false :mouse-middle-pressed false}
+     :mouse-middle-down false :mouse-middle-pressed false
+     :fly-pressed false}
     {normalized-key true}))
 
 (def ^:private held-tokens
@@ -67,6 +68,7 @@
    :f5 :save-pressed :save :save-pressed
    :f9 :load-pressed :load :load-pressed
    :f12 :screenshot-pressed :screenshot :screenshot-pressed
+   :f :fly-pressed :fly :fly-pressed
    :e :e-pressed :place :e-pressed})
 
 (def ^:private float-fields

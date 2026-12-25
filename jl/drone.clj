@@ -6,7 +6,7 @@
       brepl -p 1667 -f drone.clj
 
   Loading it flies the camera from the current player position into a high
-  orbit around the tower at (40.5, 40.5), sweeps directly over the roof, comes
+  orbit around the tower at (80.5, 80.5), sweeps directly over the roof, comes
   back around the far side, and lands the player at the original pose. The
   drone moves the host-owned player memory on the main thread once per frame;
   it does not touch the world or the tower.
@@ -21,8 +21,8 @@
             [jolt.fs :as fs]))
 
 (def ^:private eye-height 1.62)
-(def ^:private tower-x 40.5)
-(def ^:private tower-z 40.5)
+(def ^:private tower-x 80.5)
+(def ^:private tower-z 80.5)
 (def ^:private look-y 30.0)
 
 (def ^:private lift-seconds 2.5)

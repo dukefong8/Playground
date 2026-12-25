@@ -112,7 +112,8 @@
    :pointer-active false
    :mouse-left-down false :mouse-left-pressed false
    :mouse-right-down false :mouse-right-pressed false
-   :mouse-middle-down false :mouse-middle-pressed false})
+   :mouse-middle-down false :mouse-middle-pressed false
+   :fly-pressed false})
 
 (deftest normalize-controls-covers-all-inputs
   (let [normalize @(ns-resolve 'goose.minecraft 'normalize-controls)]
@@ -138,8 +139,32 @@
                                :left {:down true :pressed true}
                                :right {:down false :pressed true}
                                :middle {:down true :pressed false}}})))
+    (is (= (assoc default-controls-map :fly-pressed true)
+           (normalize {:pressed #{:f}})))
+    (is (= (assoc default-controls-map :fly-pressed true)
+           (normalize {:pressed #{:fly}})))
+    (is (= (assoc default-controls-map :fly-pressed true)
+           (normalize {:fly-pressed true})))
     (is (= (assoc default-controls-map :w true)
            (normalize #{:w})))))
+
+(deftest hold-drops-one-shot-flight-toggle
+  (let [held-atom (var-get (ns-resolve 'goose.minecraft.control 'held-controls))
+        pending-atom (var-get (ns-resolve 'goose.minecraft.control 'pending-controls))
+        old-held @held-atom
+        old-pending @pending-atom]
+    (try
+      (control/hold! nil)
+      (control/hold! {:fly-pressed true})
+      (is (false? (:fly-pressed @held-atom)))
+      (control/hold! {:pressed #{:f}})
+      (is (false? (:fly-pressed @held-atom)))
+      (reset! pending-atom nil)
+      (control/send! {:pressed #{:f}})
+      (is (true? (:fly-pressed @pending-atom)))
+      (finally
+        (reset! held-atom old-held)
+        (reset! pending-atom old-pending)))))
 
 (deftest normalize-controls-canonical-fast-path
   (let [normalize @(ns-resolve 'goose.minecraft 'normalize-controls)
@@ -215,6 +240,42 @@
             (is (< (:pitch after) (:pitch before)))))
         (finally
           (mc/close-session! s))))))
+
+(deftest f-toggles-flight-with-held-movement-and-look
+  (let [s (mc/open-session {:seed 10 :frames 600 :pause-on-blur? false})]
+    (try
+      (dotimes [_ 10] (mc/step! s nil))
+      (let [start (:pose (mc/inspect s))]
+        (is (true? (get-in (mc/inspect s) [:flags :grounded])))
+        (mc/step! s {:pressed #{:f}})
+        (let [p0 (:pose (mc/inspect s))]
+          (is (= start p0))
+          (dotimes [_ 30] (mc/step! s {:held #{:space :w}}))
+          (let [state (mc/inspect s)
+                pose (:pose state)
+                dx (- (:x pose) (:x p0))
+                dz (- (:z pose) (:z p0))
+                yaw (:yaw p0)
+                ahead (+ (* dx (Math/sin yaw)) (* dz (- (Math/cos yaw))))]
+            (is (> (- (:y pose) (:y p0)) 1.5) "Space ascends while flying")
+            (is (> ahead 0.5) "W moves forward while flying")
+            (is (false? (get-in state [:flags :grounded]))))
+          ;; Mouse look and slot selection stay active while flying.
+          (let [p1 (:pose (mc/inspect s))
+                p2 (:pose (mc/step! s {:mouse {:dx 100.0 :dy -40.0}}))]
+            (is (approx= (+ (:yaw p1) 0.3) (:yaw p2) 1.0e-4))
+            (is (approx= (+ (:pitch p1) 0.12) (:pitch p2) 1.0e-4)))
+          (is (= 2 (:selected (mc/step! s {:pressed #{:3}}))))
+          ;; F toggles flight off and gravity resumes.
+          (let [peak (:y (:pose (mc/inspect s)))]
+            (mc/step! s {:pressed #{:f}})
+            (dotimes [_ 120] (mc/step! s nil))
+            (let [state (mc/inspect s)]
+              (is (< (:y (:pose state)) (- peak 1.0))
+                  "player falls after landing")
+              (is (true? (get-in state [:flags :grounded])))))))
+      (finally
+        (mc/close-session! s)))))
 
 (deftest key-actions-mouse-buttons-wheel-and-slots
   (testing "help, craft, escape pause, and left-click resume"
@@ -783,7 +844,7 @@
                                                    (nrepl-eval
                                                     c1 s1
                                                     (str "(do (require '[goose.minecraft.player :as player]) "
-                                                         "(player/fly! {:x 40.5 :y 60.0 :z 40.5 "
+                                                         "(player/fly! {:x 80.5 :y 60.0 :z 80.5 "
                                                          ":yaw 0.0 :pitch -0.2}) "
                                                          "(goose.minecraft.server/running?))")
                                                     5000)))

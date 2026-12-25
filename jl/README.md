@@ -48,9 +48,15 @@ watcher stands in for `babashka.filewatcher`.
 
 ```sh
 jolt minecraft-lib   # rebuild ../gs/libminecraft.dylib
-jolt minecraft-test  # headless suite: 50 tests, 237 assertions
+jolt minecraft-test  # headless suite: 54 tests, 281 assertions
 jolt nrepl-server    # run the game with an embedded nREPL server
 ```
+
+The finite world is 160 x 64 x 160 blocks (100 render chunks). `F` toggles
+creative flight in the window; while flying, WASD moves relative to yaw, Space
+ascends, Shift descends, and mouse/arrow look, slot selection, mining, and
+placing stay active. Manual flight keeps terrain collision and stays inside the
+`y <= 192` envelope.
 
 `jolt nrepl-server` supports `--no-game`, `--seed N`, `--frames N`,
 `--pause-on-blur`, `--port N`, `--nrepl-port N`, and `--port-file PATH`.
@@ -79,19 +85,22 @@ through `goose.minecraft.control/run-on-main!`.
   (println new-rev (world/block-at (world/snapshot) 12 6 12)))
 ;; => 1 :stone
 
-(player/fly! {:x 40.5 :y 60.0 :z 40.5 :yaw 0.0 :pitch -0.2})
+(player/fly! {:x 80.5 :y 60.0 :z 80.5 :yaw 0.0 :pitch -0.2})
 (player/pose) ; => latest observed FrameState pose, y is 60.0 while flying
 (player/land!)
 ```
 
-`world/snapshot` returns the block byte array with its revision;
-`world/block-at`, `world/surface-y`, and `world/region` read it without
-touching Goose. `world/apply-edits!` validates edits against the expected
-revision and fails atomically with `:stale-world`, `:world-out-of-bounds`,
-`:invalid-block`, `:bedrock-floor`, `:lamp-limit`, `:player-blocked`,
-`:too-many-edits`, or `:malformed-edits`. `player/fly!` enters flight mode
-within the `y <= 104` envelope and suspends walk physics until
-`player/land!`; both throw `:invalid-pose` for NaN or out-of-envelope poses.
+`world/snapshot` returns the block byte array (1,638,400 bytes, sized from the
+native world volume) with its revision; `world/block-at`, `world/surface-y`,
+and `world/region` read it without touching Goose. `world/apply-edits!`
+validates edits against the expected revision and fails atomically with
+`:stale-world`, `:world-out-of-bounds`, `:invalid-block`, `:bedrock-floor`,
+`:lamp-limit`, `:player-blocked`, `:too-many-edits`, or `:malformed-edits`.
+`player/fly!` places the player in flight mode within the `y <= 192` envelope
+until `player/land!`; it throws `:invalid-pose` for NaN or out-of-envelope
+poses. Saves use the existing `GSM2` format with the expanded grid; old
+`80 x 40 x 80` `GSM2` and clockless `GSM1` saves load centered into the new
+world with the player shifted by `(40, 0, 40)`.
 
 Build the optimized standalone game binary with `gs/minecraft.goose`
 statically linked and an embedded streaming nREPL server (no hot reload):

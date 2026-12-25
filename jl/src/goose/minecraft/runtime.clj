@@ -27,7 +27,8 @@
              [:pointer-active :bool]
              [:mouse-left-down :bool] [:mouse-left-pressed :bool]
              [:mouse-right-down :bool] [:mouse-right-pressed :bool]
-             [:mouse-middle-down :bool] [:mouse-middle-pressed :bool]]]))
+             [:mouse-middle-down :bool] [:mouse-middle-pressed :bool]
+             [:fly-pressed :bool]]]))
 
 (def ^:private frame-layout
   (ffi/layout
