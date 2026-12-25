@@ -20,3 +20,6 @@ static-ls
 *tags*
 dist-newstyle/
 pg/
+
+*.so
+*.dylib
