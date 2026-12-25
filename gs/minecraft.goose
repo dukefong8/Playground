@@ -10,6 +10,8 @@
 //   goose samples/30_mini_minecraft.goose -- --test
 //
 // WASD walk; Space jump/swim up; Shift run; mouse or arrows look.
+// F toggles creative flight; while flying WASD moves, Space rises, Shift
+// descends, and look, slots, mining, and placing still work.
 // Ctrl sneaks slowly and stops at ledges; jumping releases that protection.
 // Hold left mouse to mine; right mouse or E places (hold to build a row).
 // 1-8 or wheel selects a slot; middle click picks the aimed-at material.
@@ -128,7 +130,8 @@ struct Controls {
     mouse_right_pressed:  bool,
     mouse_middle_down:    bool,
     mouse_middle_pressed: bool,
-    pad 2,
+    fly_pressed:          bool,
+    pad 1,
 }
 struct Pose {
     x:   f32, y: f32, z: f32,
@@ -441,8 +444,10 @@ let RADIUS:      f32 = 0.29;
 let BODY_HEIGHT: f32 = 1.8;
 let EYE_HEIGHT:  f32 = 1.62;
 let STEP:        f32 = 1.0 / 120.0;
-let FLY_MAX_Y:   f32 = 104.0;
+let FLY_MAX_Y:   f32 = 192.0;
 let OLD_FLY_MAX_Y: f32 = 104.0;
+let FLY_SPEED:   f32 = 12.0;
+let FLY_VERTICAL_SPEED: f32 = 8.0;
 
 fn eye(w: World&) -> float3 { w.game.player.feet + float3 { 0.0, EYE_HEIGHT, 0.0 } }
 fn forward(w: World&) -> float3 {
@@ -506,6 +511,18 @@ fn land_player(w: World&) -> i64 {
     w.game.player.velocity = 0.0;
     w.game.player.grounded = supported(w, w.game.player.feet);
     0
+}
+
+fn toggle_flying(w: World&) {
+    if w.flying {
+        land_player(w);
+        say(w, "FLIGHT OFF");
+    } else {
+        w.flying = true;
+        w.game.player.velocity = 0.0;
+        w.game.player.grounded = false;
+        say(w, "FLIGHT ON - SPACE UP / SHIFT DOWN / F LAND");
+    }
 }
 
 fn snapshot_blocks(w: World&, out: u8[:], out_revision: i64&) -> i64 {
@@ -595,6 +612,29 @@ fn move_axis(w: World&, delta: float3, keep_support: bool = false) -> bool {
     }
     w.game.player.feet += delta * f3(lo);
     true
+}
+fn fly_step(w: World&, direction: float2, ascend: bool, descend: bool) {
+    let right = float3 { cos(w.game.player.yaw), 0.0, sin(w.game.player.yaw) };
+    let ahead = float3 { sin(w.game.player.yaw), 0.0, -cos(w.game.player.yaw) };
+    var input = direction;
+    if length_sq(input) > 1.0 { input = normalize(input); }
+    let horizontal = (right * f3(input.x) + ahead * f3(input.y)) * f3(FLY_SPEED * STEP);
+    var vertical: f32 = 0.0;
+    if ascend { vertical += FLY_VERTICAL_SPEED * STEP; }
+    if descend { vertical -= FLY_VERTICAL_SPEED * STEP; }
+    let delta = float3 { horizontal.x, vertical, horizontal.z };
+    if blocked(w, w.game.player.feet) {
+        w.game.player.feet += delta;
+    } else {
+        move_axis(w, float3 { delta.x, 0.0, 0.0 });
+        move_axis(w, float3 { 0.0, 0.0, delta.z });
+        move_axis(w, float3 { 0.0, delta.y, 0.0 });
+    }
+    w.game.player.feet.x = clamp(w.game.player.feet.x, RADIUS, WIDTH - RADIUS);
+    w.game.player.feet.y = clamp(w.game.player.feet.y, 1.0, FLY_MAX_Y);
+    w.game.player.feet.z = clamp(w.game.player.feet.z, RADIUS, DEPTH - RADIUS);
+    w.game.player.velocity = 0.0;
+    w.game.player.grounded = false;
 }
 fn walk(w: World&, direction: float2, jump: bool, run: bool, sneak: bool = false) {
     let swimming = wet(w, w.game.player.feet);
@@ -1198,7 +1238,7 @@ let world_fragment = """
             if (target.w > 0.0 && min(crack.x + crack.y, crack.y + crack.z) < target.w * 0.18)
                 color *= 0.28;
         }
-        float fog = smoothstep(34.0, 83.0, length(eye.xyz - v_world));
+        float fog = smoothstep(70.0, 260.0, length(eye.xyz - v_world));
         if (haze.w > 0.0) fog = 1.0 - exp(-length(eye.xyz - v_world) * 0.17);
         result = vec4(mix(color, haze.rgb, fog), 1.0);
     }
@@ -1339,18 +1379,22 @@ fn hud(s: Session&, out: HudVertex[>..]&, size: float2, hit: Hit, progress: f32,
                 else if s.world.day_time > 450.0 { "DAWN" }
                 else if s.world.day_time > 270.0 { "DUSK - CRAFT SOME LAMPS" }
                 else if s.world.day_time < 150.0 { "MORNING" } else { "AFTERNOON" };
-    text(out, 34.0, 95.0, phase, MUTED, 1.0);
+    let mode = if s.world.flying { "  /  FLYING" } else { "" };
+    text(out, 34.0, 95.0, str(phase, mode), MUTED, 1.0);
 
     if help && !crafting && !paused {
         let x = size.x - 316.0;
         rect(out, x, 18.0, 298.0, 192.0, PANEL);
         text(out, x + 14.0, 31.0, "MAKE YOURSELF AT HOME", GOLD, 1.5);
         let lines: const u8[:][9] = [
-            "WASD WALK  /  SPACE JUMP OR SWIM", "SHIFT RUN  /  ARROWS LOOK",
-            "CTRL SNEAK - STOPS AT LEDGES",
-            "MOUSE LOOK  /  LEFT HOLD MINE", "RIGHT OR E PLACE - HOLD TO BUILD",
+            "WASD WALK OR FLY  /  SPACE JUMP OR SWIM",
+            "SHIFT RUN  /  CTRL SNEAK - STOPS AT LEDGES",
+            "F TOGGLE FLIGHT  /  SPACE UP  /  SHIFT DOWN",
+            "MOUSE OR ARROWS LOOK  /  LEFT HOLD MINE",
+            "RIGHT OR E PLACE - HOLD TO BUILD",
             "MIDDLE CLICK PICKS MATERIAL",
-            "1-8 OR WHEEL SELECT  /  C CRAFT", "F5 SAVE  /  F9 LOAD  /  F12 PHOTO",
+            "1-8 OR WHEEL SELECT  /  C CRAFT",
+            "F5 SAVE  /  F9 LOAD  /  F12 PHOTO",
             "ESC PAUSE  /  H HIDE HELP"];
         for i in lines.len { text(out, x + 14.0, 58.0 + i * 16.0, lines[i], INK, 1.0); }
     } else if !crafting && !paused { text(out, size.x - 132.0, 26.0, "H - HELP", INK, 1.5); }
@@ -1791,11 +1835,97 @@ fn gameplay_tests(w: World&) {
     w.game.player.feet.y = 20.0;
     assert(restore(w, high_image));
     assert(abs(w.game.player.feet.y - 60.0) < 0.001 && !w.flying);
-    assert(valid_player_pose(Player { feet: float3 { 40.5, 104.0, 40.5 }, .. }));
-    assert(!valid_player_pose(Player { feet: float3 { 40.5, 104.1, 40.5 }, .. }));
+    assert(valid_player_pose(Player { feet: float3 { 40.5, 192.0, 40.5 }, .. }));
+    assert(!valid_player_pose(Player { feet: float3 { 40.5, 192.1, 40.5 }, .. }));
     assert(set_flying_pose(w, 40.5, 60.0, 40.5, 0.0, -0.2) == 0 && w.flying);
-    assert(set_flying_pose(w, 40.5, 104.1, 40.5, 0.0, 0.0) == -2);
+    assert(set_flying_pose(w, 40.5, 192.0, 40.5, 0.0, 0.0) == 0 && w.flying);
+    assert(set_flying_pose(w, 40.5, 192.1, 40.5, 0.0, 0.0) == -2);
     assert(land_player(w) == 0 && !w.flying);
+
+    // Creative flight toggles, moves on every axis, respects terrain and
+    // stays inside the expanded envelope.
+    w.game = SaveHeader { version: 1, seed: 7, .. };
+    for i in VOLUME { w.blocks[i] = AIR; }
+    for z in DEPTH {
+        for x in WIDTH { put(w, cell(x, 0, z), BEDROCK); }
+    }
+    w.game.player = Player {
+        feet: float3 { 80.5, 50.0, 80.5 },
+        velocity: 0.0, yaw: 0.0, pitch: 0.0, grounded: false };
+    assert(FLY_MAX_Y == 192.0 && FLY_SPEED == 12.0 && FLY_VERTICAL_SPEED == 8.0);
+    assert(valid_player_pose(Player { feet: float3 { 40.5, 192.0, 40.5 }, .. }));
+    assert(!valid_player_pose(Player { feet: float3 { 40.5, 192.1, 40.5 }, .. }));
+    assert(!valid_player_pose(Player { feet: float3 { 160.0, 60.0, 40.5 }, .. }));
+    assert(!valid_player_pose(Player { feet: float3 { 40.5, 60.0, 160.0 }, .. }));
+    toggle_flying(w);
+    assert(w.flying && !w.game.player.grounded);
+    toggle_flying(w);
+    assert(!w.flying && !w.game.player.grounded);
+    w.game.player.feet.y = 1.001;
+    w.flying = true;
+    toggle_flying(w);
+    assert(!w.flying && w.game.player.grounded);
+
+    w.game.player = Player {
+        feet: float3 { 80.5, 50.0, 100.5 },
+        velocity: 0.0, yaw: 0.0, pitch: 0.0, grounded: false };
+    w.flying = true;
+    let tick_speed = FLY_SPEED * STEP;
+    let rise_speed = FLY_VERTICAL_SPEED * STEP;
+    let start_feet = w.game.player.feet;
+    fly_step(w, float2 { 1.0, 0.0 }, false, false);
+    assert(abs(w.game.player.feet.x - (start_feet.x + tick_speed)) < 0.0001 &&
+           abs(w.game.player.feet.y - start_feet.y) < 0.0001 &&
+           abs(w.game.player.feet.z - start_feet.z) < 0.0001);
+    fly_step(w, float2 { -1.0, 0.0 }, false, false);
+    assert(abs(w.game.player.feet.x - start_feet.x) < 0.0001);
+    fly_step(w, float2 { 0.0, 1.0 }, false, false);
+    assert(abs(w.game.player.feet.z - (start_feet.z - tick_speed)) < 0.0001);
+    fly_step(w, float2 { 0.0, -1.0 }, false, false);
+    assert(abs(w.game.player.feet.z - start_feet.z) < 0.0001);
+    fly_step(w, float2_0, true, false);
+    assert(abs(w.game.player.feet.y - (start_feet.y + rise_speed)) < 0.0001);
+    fly_step(w, float2_0, false, true);
+    assert(abs(w.game.player.feet.y - start_feet.y) < 0.0001);
+    fly_step(w, float2_0, true, true);
+    assert(abs(w.game.player.feet.y - start_feet.y) < 0.0001);
+    assert(w.game.player.velocity == 0.0 && !w.game.player.grounded);
+
+    w.game.player.feet = float3 { 80.5, FLY_MAX_Y, 80.5 };
+    for i in 240 { fly_step(w, float2_0, true, false); }
+    assert(w.game.player.feet.y == FLY_MAX_Y);
+    w.game.player.feet = float3 { WIDTH - RADIUS + 0.5, 50.0, DEPTH - RADIUS + 0.5 };
+    fly_step(w, float2_0, false, false);
+    assert(w.game.player.feet.x == WIDTH - RADIUS &&
+           w.game.player.feet.z == DEPTH - RADIUS);
+    w.game.player.feet = float3 { 80.5, 1.2, 80.5 };
+    for i in 120 { fly_step(w, float2_0, false, true); }
+    assert(w.game.player.feet.y >= 1.0 && w.game.player.feet.y <= 1.2 &&
+           !blocked(w, w.game.player.feet));
+
+    w.game.player = Player {
+        feet: float3 { 89.5, 50.0, 80.5 },
+        velocity: 0.0, yaw: 0.0, pitch: 0.0, grounded: false };
+    for y in 50..52 {
+        for z in 79..82 { put(w, cell(90, y, z), STONE); }
+    }
+    for i in 240 { fly_step(w, float2 { 1.0, 0.0 }, false, false); }
+    assert(w.game.player.feet.x <= 90.0 - RADIUS + 0.001);
+    assert(w.game.player.feet.x > 89.5 && !blocked(w, w.game.player.feet));
+    w.game.player = Player {
+        feet: float3 { 70.5, 50.0, 70.5 },
+        velocity: 0.0, yaw: 0.0, pitch: 0.0, grounded: false };
+    for z in 69..72 {
+        for x in 69..72 { put(w, cell(x, 52, z), STONE); }
+    }
+    for i in 120 { fly_step(w, float2_0, true, false); }
+    assert(w.game.player.feet.y + BODY_HEIGHT <= 52.0 + 0.001);
+    assert(w.game.player.feet.y > 50.0 && !blocked(w, w.game.player.feet));
+    // Already-blocked poses can still move out instead of sticking.
+    w.game.player.feet = float3 { 90.5, 50.5, 80.5 };
+    assert(blocked(w, w.game.player.feet));
+    for i in 30 { fly_step(w, float2_0, true, false); }
+    assert(w.game.player.feet.y > 52.0 && !blocked(w, w.game.player.feet));
 
     w.game.selected = 100;
     assert(!valid_save(w.game, w.blocks));
@@ -1985,9 +2115,9 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
         s.play.elapsed += dt;
         advance_time(s.world, dt);
         animate_debris(s.world, dt);
-        if s.world.flying {
-            s.play.accumulator = 0.0;
-        } else {
+        if gfx::key_pressed("F") || c.fly_pressed {
+            toggle_flying(s.world);
+        }
         for i in SLOTS {
             if gfx::key_pressed(keys[i]) || c.slot == i + 1 {
                 s.world.game.selected = i as i32;
@@ -2018,12 +2148,17 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
         if gfx::key_down("D") || c.d { direction.x += 1.0; }
         if gfx::key_down("A") || c.a { direction.x -= 1.0; }
         s.play.accumulator += dt;
+        let jump = gfx::key_down("Space") || c.jump;
+        let descend = gfx::key_down("Left Shift") ||
+                      gfx::key_down("Right Shift") || c.run;
         let sneak = gfx::key_down("Left Ctrl") || gfx::key_down("Right Ctrl") || c.sneak;
         while s.play.accumulator >= STEP {
-            walk(s.world, direction, gfx::key_down("Space") || c.jump,
-                 gfx::key_down("Left Shift") || c.run, sneak);
+            if s.world.flying {
+                fly_step(s.world, direction, jump, descend);
+            } else {
+                walk(s.world, direction, jump, gfx::key_down("Left Shift") || c.run, sneak);
+            }
             s.play.accumulator -= STEP;
-        }
         }
     } else { s.play.accumulator = 0.0; }
 
@@ -2072,7 +2207,7 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
     }
     let aspect = pixels.x as f32 / pixels.y;
     let view = gfx::look_at(eye(s.world), eye(s.world) + ahead, float3 { 0.0, 1.0, 0.0 });
-    let view_proj = gfx::mul(gfx::perspective(1.15, aspect, 0.05, 150.0), view);
+    let view_proj = gfx::mul(gfx::perspective(1.15, aspect, 0.05, 500.0), view);
     let underwater = block_at(s.world, floor_cell(eye(s.world))) == WATER;
     let sky_color = horizon(s.world);
     let haze = if underwater { float4 { 0.08, 0.28, 0.38, 1.0 } }
