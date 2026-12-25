@@ -291,6 +291,9 @@ struct ChunkMesh_g {
     gfx_Buffer_g3 vertices_g;
     gfx_Buffer_g3 indices_g;
     int64_t count_g;
+    gfx_Buffer_g3 water_vertices_g;
+    gfx_Buffer_g3 water_indices_g;
+    int64_t water_count_g;
 };
 
 typedef struct { ChunkMesh_g e[100]; } a100_ChunkMesh_g;
@@ -299,6 +302,7 @@ struct Renderer_g {
     gfx_Texture_g3 atlas_g;
     gfx_Sampler_g3 sampler_g;
     gfx_Pipeline_g3 world_pipeline_g;
+    gfx_Pipeline_g3 water_pipeline_g;
     gfx_Pipeline_g3 sky_pipeline_g;
     gfx_Pipeline_g3 hud_pipeline_g;
     gfx_Buffer_g3 hud_buffer_g;

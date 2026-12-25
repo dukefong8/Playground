@@ -167,12 +167,16 @@ struct ChunkMesh {
     vertices: gfx::Buffer,
     indices:  gfx::Buffer,
     count:    i64,
+    water_vertices: gfx::Buffer,
+    water_indices:  gfx::Buffer,
+    water_count:    i64,
 }
 
 struct Renderer {
     atlas:          gfx::Texture,
     sampler:        gfx::Sampler,
     world_pipeline: gfx::Pipeline,
+    water_pipeline: gfx::Pipeline,
     sky_pipeline:   gfx::Pipeline,
     hud_pipeline:   gfx::Pipeline,
     hud_buffer:     gfx::Buffer,
@@ -1063,6 +1067,15 @@ fn face_visible(b: u8, neighbour: u8) -> bool {
     if b == WATER { return neighbour == AIR; }
     neighbour == AIR || neighbour == WATER
 }
+fn water_depth(w: World&, c: Cell) -> i64 {
+    var depth: i64 = 1;
+    var y = c.y - 1;
+    while y >= 0 && block_at(w, cell(c.x, y, c.z)) == WATER {
+        depth++;
+        y--;
+    }
+    depth
+}
 fn add_face(w: World&, vertices: Vertex[>..]&, indices: u32[>..]&, c: Cell, b: u8, face: i64) {
     let n = NORMAL[face];
     let u = ACROSS[face];
@@ -1083,7 +1096,12 @@ fn add_face(w: World&, vertices: Vertex[>..]&, indices: u32[>..]&, c: Cell, b: u
         if d { occlusion++; }
         if e { occlusion++; }
         if a && d { occlusion = 3; }
-        let shade = sky_light(w, outside) * (1.0 - occlusion * 0.16);
+        let shade = if b == WATER {
+            let depth = water_depth(w, c) as f32;
+            clamp(depth / 12.0, 0.0, 1.0)
+        } else {
+            sky_light(w, outside) * (1.0 - occlusion * 0.16)
+        };
         let p = position(c) + f3(0.5) + position(n) * f3(0.5) +
                 position(u) * f3(corner.x * 0.5) + position(v) * f3(corner.y * 0.5);
         let uv = atlas_uv(tile_for(b, face), corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5);
@@ -1093,17 +1111,29 @@ fn add_face(w: World&, vertices: Vertex[>..]&, indices: u32[>..]&, c: Cell, b: u
 }
 fn rebuild_chunk(w: World&, r: Renderer&, cx: i64, cz: i64) {
     // Scratch lives only until this function returns. The GPU owns a copy.
+    // Water goes in its own mesh so the opaque and translucent passes can use
+    // different blend, cull, and depth-write state over the same blocks.
     var vertices: Vertex[>..] = [];
     var indices:  u32[>..]    = [];
+    var water_vertices: Vertex[>..] = [];
+    var water_indices:  u32[>..]    = [];
     for y in HEIGHT {
         for z in cz * CHUNK..(cz + 1) * CHUNK {
             for x in cx * CHUNK..(cx + 1) * CHUNK {
                 let c = cell(x, y, z);
                 let b = block_at(w, c);
                 if b == AIR { continue; }
-                for face in 6 {
-                    if face_visible(b, block_at(w, c + NORMAL[face])) {
-                        add_face(w, vertices, indices, c, b, face);
+                if b == WATER {
+                    for face in 6 {
+                        if face_visible(b, block_at(w, c + NORMAL[face])) {
+                            add_face(w, water_vertices, water_indices, c, b, face);
+                        }
+                    }
+                } else {
+                    for face in 6 {
+                        if face_visible(b, block_at(w, c + NORMAL[face])) {
+                            add_face(w, vertices, indices, c, b, face);
+                        }
                     }
                 }
             }
@@ -1112,12 +1142,21 @@ fn rebuild_chunk(w: World&, r: Renderer&, cx: i64, cz: i64) {
     let i = cz * CHUNKS_X + cx;
     if r.chunks[i].vertices.id != 0 { gfx::release(r.chunks[i].vertices); }
     if r.chunks[i].indices.id != 0 { gfx::release(r.chunks[i].indices); }
-    r.chunks[i] = ChunkMesh { count: indices.len, .. };
+    if r.chunks[i].water_vertices.id != 0 { gfx::release(r.chunks[i].water_vertices); }
+    if r.chunks[i].water_indices.id != 0 { gfx::release(r.chunks[i].water_indices); }
+    r.chunks[i] = ChunkMesh { count: indices.len, water_count: water_indices.len, .. };
     if indices.len > 0 {
         r.chunks[i].vertices = gfx::vertex_buffer(bytes_of(vertices));
         r.chunks[i].indices = gfx::index_buffer(bytes_of(indices));
         if r.chunks[i].vertices.id == 0 || r.chunks[i].indices.id == 0 {
             abort(str("chunk buffers: ", gfx::error()));
+        }
+    }
+    if water_indices.len > 0 {
+        r.chunks[i].water_vertices = gfx::vertex_buffer(bytes_of(water_vertices));
+        r.chunks[i].water_indices = gfx::index_buffer(bytes_of(water_indices));
+        if r.chunks[i].water_vertices.id == 0 || r.chunks[i].water_indices.id == 0 {
+            abort(str("water chunk buffers: ", gfx::error()));
         }
     }
 }
@@ -1241,6 +1280,58 @@ let world_fragment = """
         float fog = smoothstep(70.0, 260.0, length(eye.xyz - v_world));
         if (haze.w > 0.0) fog = 1.0 - exp(-length(eye.xyz - v_world) * 0.17);
         result = vec4(mix(color, haze.rgb, fog), 1.0);
+    }
+    """;
+// Translucent water pass: animated wave normals, Schlick Fresnel sky
+// reflection, a sun glint, and depth-dependent absorption. v_shade carries
+// the water column depth (block count / 12) for water vertices.
+let water_fragment = """
+    layout(location = 0) in vec3 v_world;
+    layout(location = 1) in vec3 v_normal;
+    layout(location = 2) in vec2 v_uv;
+    layout(location = 3) in float v_shade;
+    layout(location = 4) flat in float v_material;
+    layout(set = 2, binding = 0) uniform sampler2D atlas;
+    layout(location = 0) out vec4 result;
+    void main() {
+        float t = eye.w;
+        vec2 p = v_world.xz;
+        float k1 = p.x * 0.55 + p.y * 0.22 + t * 0.85;
+        float k2 = p.x * 0.28 - p.y * 0.61 - t * 0.65;
+        float k3 = p.x * 1.35 + p.y * 1.12 + t * 1.55;
+        float dhdx = cos(k1) * 0.55 * 0.045 + cos(k2) * 0.28 * 0.035 +
+                     cos(k3) * 1.35 * 0.012;
+        float dhdz = cos(k1) * 0.22 * 0.045 - cos(k2) * 0.61 * 0.035 +
+                     cos(k3) * 1.12 * 0.012;
+        vec3 N = normalize(vec3(-dhdx * 2.2, 1.0, -dhdz * 2.2));
+        vec3 V = normalize(eye.xyz - v_world);
+        if (dot(N, V) < 0.0) { N = -N; }
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+        vec3 R = reflect(-V, N);
+        float day = clamp(sun.w, 0.0, 1.0);
+        vec3 zenith = mix(vec3(0.008, 0.015, 0.045), vec3(0.29, 0.57, 0.79), day);
+        vec3 reflected = mix(haze.rgb, zenith, clamp(R.y, 0.0, 1.0));
+        float glint = pow(max(dot(R, normalize(sun.xyz)), 0.0), 220.0) * day * 2.4;
+        float depth = clamp(v_shade, 0.0, 1.0);
+        vec3 shallow = vec3(0.18, 0.68, 0.70) * mix(0.18, 1.0, day);
+        vec3 deep = vec3(0.015, 0.19, 0.27) * mix(0.12, 1.0, day);
+        vec3 body = mix(shallow, deep, depth);
+        vec3 tile = texture(atlas, v_uv).rgb;
+        body = mix(body, tile * mix(0.28, 0.85, day), 0.22);
+        for (int i = 0; i < 16; i++) {
+            float d = length(lights[i].xyz - v_world);
+            float glow = max(0.0, 1.0 - d / 9.0);
+            body += vec3(1.0, 0.62, 0.24) * glow * glow * lights[i].w * 0.16;
+        }
+        vec3 color = mix(body, reflected, fresnel) + vec3(1.0, 0.94, 0.78) * glint;
+        float alpha = clamp(mix(mix(0.42, 0.88, depth), 0.98, fresnel) + glint, 0.0, 1.0);
+        float dist = length(eye.xyz - v_world);
+        float fog = smoothstep(70.0, 260.0, dist);
+        if (haze.w > 0.0) fog = 1.0 - exp(-dist * 0.17);
+        color = mix(color, haze.rgb, fog);
+        alpha = mix(alpha, 1.0, fog);
+        result = vec4(color, alpha);
     }
     """;
 let sky_vertex = """
@@ -1927,6 +2018,12 @@ fn gameplay_tests(w: World&) {
     for i in 30 { fly_step(w, float2_0, true, false); }
     assert(w.game.player.feet.y > 52.0 && !blocked(w, w.game.player.feet));
 
+    // Water mesh vertices carry the contiguous water-column depth.
+    for y in 2..6 { put(w, cell(5, y, 5), WATER); }
+    assert(water_depth(w, cell(5, 5, 5)) == 4);
+    assert(water_depth(w, cell(5, 4, 5)) == 3);
+    assert(water_depth(w, cell(5, 2, 5)) == 1);
+
     w.game.selected = 100;
     assert(!valid_save(w.game, w.blocks));
     print("mini minecraft: terrain, ray, mining, crafting, placement, movement, daylight and saves passed");
@@ -1940,12 +2037,17 @@ fn init_renderer(r: Renderer&) {
     r.world_pipeline = gfx::pipeline(embed_shader("vert", world_vertex),
         embed_shader("frag", scene_uniform, world_fragment),
         gfx::PipelineDesc { cull: gfx::CULL_BACK, depth_test: true, depth_write: true });
+    r.water_pipeline = gfx::pipeline(embed_shader("vert", world_vertex),
+        embed_shader("frag", scene_uniform, water_fragment),
+        gfx::PipelineDesc { cull: gfx::CULL_NONE, depth_test: true, depth_write: false,
+                            blend: gfx::BLEND_ALPHA });
     r.sky_pipeline = gfx::pipeline(embed_shader("vert", sky_vertex), embed_shader("frag", sky_fragment));
     var hud_desc = gfx::PipelineDesc { blend: gfx::BLEND_ALPHA };
     hud_desc.formats[2] = gfx::VERTEX_UBYTE4_NORM;
     r.hud_pipeline = gfx::pipeline(embed_shader("vert", hud_vertex),
                                    embed_shader("frag", hud_fragment), hud_desc);
-    if r.sampler.id == 0 || r.world_pipeline.id == 0 || r.sky_pipeline.id == 0 || r.hud_pipeline.id == 0 {
+    if r.sampler.id == 0 || r.world_pipeline.id == 0 || r.water_pipeline.id == 0 ||
+       r.sky_pipeline.id == 0 || r.hud_pipeline.id == 0 {
         abort(str("renderer: ", gfx::error()));
     }
     r.chunks = [ChunkMesh { .. }; CHUNKS_X * CHUNKS_Z];
@@ -2244,6 +2346,16 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
     if fragments.len > 0 {
         gfx::bind_vertex_buffer(s.renderer.debris_buffer);
         gfx::draw(fragments.len);
+    }
+    gfx::bind(s.renderer.water_pipeline);
+    gfx::bind_texture(gfx::FRAGMENT, 0, s.renderer.atlas, s.renderer.sampler);
+    gfx::uniforms(gfx::VERTEX, 0, view_proj);
+    gfx::uniforms(gfx::FRAGMENT, 0, scene);
+    for m in s.renderer.chunks {
+        if m.water_count == 0 { continue; }
+        gfx::bind_vertex_buffer(m.water_vertices);
+        gfx::bind_index_buffer(m.water_indices, 4);
+        gfx::draw_indexed(m.water_count);
     }
     gfx::bind(s.renderer.hud_pipeline);
     gfx::bind_texture(gfx::FRAGMENT, 0, s.renderer.atlas, s.renderer.sampler);

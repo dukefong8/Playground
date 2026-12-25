@@ -56,7 +56,9 @@ The finite world is 160 x 64 x 160 blocks (100 render chunks). `F` toggles
 creative flight in the window; while flying, WASD moves relative to yaw, Space
 ascends, Shift descends, and mouse/arrow look, slot selection, mining, and
 placing stay active. Manual flight keeps terrain collision and stays inside the
-`y <= 192` envelope.
+`y <= 192` envelope. Water renders in a separate translucent pass with animated
+ripple normals, Fresnel sky reflection, sun glints, lamp glow, and depth-tinted
+absorption from the water column.
 
 `jolt nrepl-server` supports `--no-game`, `--seed N`, `--frames N`,
 `--pause-on-blur`, `--port N`, `--nrepl-port N`, and `--port-file PATH`.
