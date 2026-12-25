@@ -181,6 +181,7 @@ struct Renderer {
     hud_pipeline:   gfx::Pipeline,
     hud_buffer:     gfx::Buffer,
     debris_buffer:  gfx::Buffer,
+    turtle_buffer:  gfx::Buffer,
     chunks:         ChunkMesh[CHUNKS_X * CHUNKS_Z],
 }
 
@@ -203,6 +204,18 @@ struct Play {
 let MAX_DEBRIS = 48;
 struct Debris { pos: float3, velocity: float3, life: f32, tile: i64 }
 
+// --- swimming turtles --------------------------------------------------------
+
+let MAX_TURTLES = 3;
+let MAX_TURTLE_VERTICES = 4096;
+struct Turtle {
+    home_x: f32, home_z: f32,
+    rx: f32, rz: f32,
+    angle: f32, speed: f32, phase: f32,
+    x: f32, y: f32, z: f32,
+    yaw: f32, roll: f32, pitch: f32,
+}
+
 struct World {
     game:         SaveHeader,
     blocks:       u8[VOLUME],
@@ -217,6 +230,7 @@ struct World {
     dirty_chunks: bool[CHUNKS_X * CHUNKS_Z],
     revision:     i64,
     flying:       bool,
+    turtles:      Turtle[MAX_TURTLES],
 }
 
 struct Session {
@@ -272,6 +286,61 @@ fn block_at(w: World&, c: Cell) -> u8 {
 fn solid(b: u8) -> bool { b != AIR && b != WATER }
 fn put(w: World&, c: Cell, b: u8) {
     if inside(c) { w.blocks[index(c)] = b; }
+}
+
+fn turtle_water_surface(w: World&, x: f32, z: f32) -> f32 {
+    let gx = floor(x) as i64;
+    let gz = floor(z) as i64;
+    if gx < 0 || gx >= WIDTH || gz < 0 || gz >= DEPTH { return -1.0; }
+    var y = HEIGHT - 1;
+    while y >= 0 {
+        if block_at(w, cell(gx, y, gz)) == WATER { return y + 1.0; }
+        y--;
+    }
+    -1.0
+}
+
+fn update_turtle(w: World&, i: i64, dt: f32) {
+    let angle = w.turtles[i].angle + w.turtles[i].speed * dt;
+    w.turtles[i].angle = angle;
+    let rx = w.turtles[i].rx;
+    let rz = w.turtles[i].rz;
+    let x = w.turtles[i].home_x + rx * cos(angle);
+    let z = w.turtles[i].home_z + rz * sin(angle);
+    let dirx = -rx * sin(angle) * w.turtles[i].speed;
+    let dirz = rz * cos(angle) * w.turtles[i].speed;
+    let yaw = if abs(dirx) + abs(dirz) > 0.0001 {
+        atan2(dirz, dirx)
+    } else {
+        w.turtles[i].yaw
+    };
+    let phase = w.turtles[i].phase + dt * 3.4;
+    w.turtles[i].phase = phase;
+    let surface = turtle_water_surface(w, x, z);
+    let base_y = if surface >= 0.0 { surface } else { w.turtles[i].y };
+    w.turtles[i].x = x;
+    w.turtles[i].z = z;
+    w.turtles[i].y = base_y + sin(phase) * 0.045;
+    w.turtles[i].yaw = yaw;
+    w.turtles[i].roll = sin(phase * 0.55) * 0.08;
+    w.turtles[i].pitch = cos(angle * 2.0) * 0.05;
+}
+
+fn update_turtles(w: World&, dt: f32) {
+    for i in MAX_TURTLES { update_turtle(w, i, dt); }
+}
+
+fn reset_turtles(w: World&) {
+    w.turtles[0] = Turtle {
+        home_x: 42.0, home_z: 53.0, rx: 4.0, rz: 3.0,
+        angle: 0.2, speed: 0.30, phase: 0.0, y: 17.0, .. };
+    w.turtles[1] = Turtle {
+        home_x: 49.0, home_z: 58.0, rx: 4.5, rz: 4.0,
+        angle: 2.1, speed: -0.24, phase: 1.7, y: 17.0, .. };
+    w.turtles[2] = Turtle {
+        home_x: 45.0, home_z: 62.0, rx: 3.5, rz: 3.0,
+        angle: 4.1, speed: 0.26, phase: 3.1, y: 17.0, .. };
+    update_turtles(w, 0.0);
 }
 fn dirty_all(w: World&) {
     for i in w.dirty_chunks.len { w.dirty_chunks[i] = true; }
@@ -439,6 +508,7 @@ fn generate(w: World&, seed: u32) {
     tree(w, 76, 68);
     respawn(w);
     find_lamps(w);
+    reset_turtles(w);
     dirty_all(w);
 }
 
@@ -935,6 +1005,7 @@ fn restore(w: World&, image: const u8[:]) -> bool {
     w.debris = [Debris { .. }; MAX_DEBRIS];
     if blocked(w, w.game.player.feet) { respawn(w); }
     find_lamps(w);
+    reset_turtles(w);
     dirty_all(w);
     w.revision += 1;
     true
@@ -1193,6 +1264,126 @@ fn debris_vertices(w: World&, right: float3, up: float3) -> Vertex[>..] {
             vertices.push(Vertex { p, normal, uv, sky_light(w, floor_cell(p)), -1.0 });
         }
     }
+    vertices
+}
+
+fn rot_x(p: float3, a: f32) -> float3 {
+    let c = cos(a);
+    let s = sin(a);
+    float3 { p.x, p.y * c - p.z * s, p.y * s + p.z * c }
+}
+fn rot_y(p: float3, a: f32) -> float3 {
+    let c = cos(a);
+    let s = sin(a);
+    float3 { p.x * c - p.z * s, p.y, p.x * s + p.z * c }
+}
+fn rot_z(p: float3, a: f32) -> float3 {
+    let c = cos(a);
+    let s = sin(a);
+    float3 { p.x * c - p.y * s, p.x * s + p.y * c, p.z }
+}
+fn axis_half(h: float3, dir: Cell) -> f32 {
+    if dir.x != 0 { h.x } else if dir.y != 0 { h.y } else { h.z }
+}
+fn append_turtle_box(verts: Vertex[>..]&, center: float3, half: float3, material: u8,
+                     body_pos: float3, yaw: f32, roll: f32, pitch: f32,
+                     pivot: float3, part_yaw: f32, part_pitch: f32, part_roll: f32) {
+    let order: i64[6] = [0, 1, 2, 0, 2, 3];
+    for face in 6 {
+        let n = NORMAL[face];
+        let u = ACROSS[face];
+        let v = UP[face];
+        let hn = axis_half(half, n);
+        let hu = axis_half(half, u);
+        let hv = axis_half(half, v);
+        var normal = position(n);
+        normal = rot_x(normal, part_roll);
+        normal = rot_z(normal, part_pitch);
+        normal = rot_y(normal, part_yaw);
+        normal = rot_x(normal, roll);
+        normal = rot_z(normal, pitch);
+        normal = rot_y(normal, yaw);
+        normal = normalize(normal);
+        let tile = tile_for(material, face);
+        for corner_index in order {
+            let corner = CORNERS[corner_index];
+            var p = center + position(n) * f3(hn) +
+                    position(u) * f3(hu * corner.x) +
+                    position(v) * f3(hv * corner.y);
+            p = p - pivot;
+            p = rot_x(p, part_roll);
+            p = rot_z(p, part_pitch);
+            p = rot_y(p, part_yaw);
+            p = p + pivot;
+            p = rot_x(p, roll);
+            p = rot_z(p, pitch);
+            p = rot_y(p, yaw);
+            p = p + body_pos;
+            let uv = atlas_uv(tile, corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5);
+            verts.push(Vertex { p, normal, uv, 1.0, material });
+        }
+    }
+}
+fn append_turtle(verts: Vertex[>..]&, t: Turtle) {
+    let pos = float3 { t.x, t.y, t.z };
+    let zero = float3 { 0.0, 0.0, 0.0 };
+    let swing = sin(t.phase);
+    let glide = cos(t.phase);
+    let head_pivot = float3 { 1.0, 0.22, 0.0 };
+    let head_yaw = sin(t.phase * 0.45) * 0.16;
+    let head_pitch = sin(t.phase * 0.35 + 0.6) * 0.07;
+    let tail_pivot = float3 { -0.95, 0.15, 0.0 };
+    let tail_yaw = sin(t.phase * 1.1) * 0.22;
+    // Shell: layered voxel dome over a flattened belly.
+    append_turtle_box(verts, float3 { 0.0, -0.10, 0.0 }, float3 { 0.92, 0.10, 0.62 },
+                      PLANKS, pos, t.yaw, t.roll, t.pitch, zero, 0.0, 0.0, 0.0);
+    append_turtle_box(verts, float3 { 0.0, 0.12, 0.0 }, float3 { 1.05, 0.16, 0.75 },
+                      LEAVES, pos, t.yaw, t.roll, t.pitch, zero, 0.0, 0.0, 0.0);
+    append_turtle_box(verts, float3 { 0.0, 0.30, 0.0 }, float3 { 0.84, 0.12, 0.58 },
+                      LEAVES, pos, t.yaw, t.roll, t.pitch, zero, 0.0, 0.0, 0.0);
+    append_turtle_box(verts, float3 { -0.05, 0.44, 0.0 }, float3 { 0.52, 0.08, 0.36 },
+                      LEAVES, pos, t.yaw, t.roll, t.pitch, zero, 0.0, 0.0, 0.0);
+    append_turtle_box(verts, float3 { 0.0, 0.53, 0.0 }, float3 { 0.30, 0.03, 0.20 },
+                      PLANKS, pos, t.yaw, t.roll, t.pitch, zero, 0.0, 0.0, 0.0);
+    // Neck, head, eyes, and tail follow their own pivots.
+    append_turtle_box(verts, float3 { 1.10, 0.22, 0.0 }, float3 { 0.18, 0.16, 0.20 },
+                      LEAVES, pos, t.yaw, t.roll, t.pitch, head_pivot,
+                      head_yaw, head_pitch, 0.0);
+    append_turtle_box(verts, float3 { 1.48, 0.24, 0.0 }, float3 { 0.32, 0.22, 0.25 },
+                      LEAVES, pos, t.yaw, t.roll, t.pitch, head_pivot,
+                      head_yaw, head_pitch, 0.0);
+    append_turtle_box(verts, float3 { 1.61, 0.31, 0.258 }, float3 { 0.08, 0.06, 0.025 },
+                      COAL, pos, t.yaw, t.roll, t.pitch, head_pivot,
+                      head_yaw, head_pitch, 0.0);
+    append_turtle_box(verts, float3 { 1.61, 0.31, -0.258 }, float3 { 0.08, 0.06, 0.025 },
+                      COAL, pos, t.yaw, t.roll, t.pitch, head_pivot,
+                      head_yaw, head_pitch, 0.0);
+    append_turtle_box(verts, float3 { -1.08, 0.15, 0.0 }, float3 { 0.20, 0.08, 0.11 },
+                      LEAVES, pos, t.yaw, t.roll, t.pitch, tail_pivot,
+                      tail_yaw, 0.0, 0.0);
+    // Front flippers sweep down and back on the power stroke; rear flippers
+    // steer with a smaller, slower stroke.
+    for side_index in 2 {
+        let side: f32 = if side_index == 0 { 1.0 } else { -1.0 };
+        let front_pivot = float3 { 0.55, 0.12, 0.70 * side };
+        let front_center = float3 { 0.55, 0.12, 1.12 * side };
+        let front_roll = -side * (0.18 + 0.52 * swing);
+        let front_yaw = side * (0.32 * glide);
+        append_turtle_box(verts, front_center, float3 { 0.38, 0.045, 0.42 },
+                          LEAVES, pos, t.yaw, t.roll, t.pitch, front_pivot,
+                          front_yaw, 0.0, front_roll);
+        let rear_pivot = float3 { -0.62, 0.12, 0.55 * side };
+        let rear_center = float3 { -0.62, 0.12, 0.85 * side };
+        let rear_roll = -side * (0.08 + 0.16 * sin(t.phase + 2.4));
+        let rear_yaw = side * (0.18 * sin(t.phase * 0.5 + 1.0));
+        append_turtle_box(verts, rear_center, float3 { 0.26, 0.045, 0.30 },
+                          LEAVES, pos, t.yaw, t.roll, t.pitch, rear_pivot,
+                          rear_yaw, 0.0, rear_roll);
+    }
+}
+fn turtle_vertices(w: World&) -> Vertex[>..] {
+    var vertices: Vertex[>..] = [];
+    for i in MAX_TURTLES { append_turtle(vertices, w.turtles[i]); }
     vertices
 }
 
@@ -1607,6 +1798,23 @@ fn gameplay_tests(w: World&) {
     assert(counts[WOOD] > 20 && counts[WATER] > 20 && counts[COAL] > 20);
     generate(w, 321);
     assert(checksum != world_checksum(w));
+
+    // Turtles follow deterministic swim loops and animate while afloat.
+    generate(w, 123);
+    assert(MAX_TURTLES == 3);
+    for i in MAX_TURTLES {
+        assert(finite_f32(w.turtles[i].x) && finite_f32(w.turtles[i].y) &&
+               finite_f32(w.turtles[i].z) && finite_f32(w.turtles[i].yaw));
+    }
+    let first_turtle_x = w.turtles[0].x;
+    let first_turtle_z = w.turtles[0].z;
+    let first_turtle_phase = w.turtles[0].phase;
+    update_turtles(w, 0.5);
+    assert(abs(w.turtles[0].x - first_turtle_x) +
+           abs(w.turtles[0].z - first_turtle_z) > 0.01);
+    assert(w.turtles[0].phase > first_turtle_phase + 1.0);
+    let turtle_mesh = turtle_vertices(w);
+    assert(turtle_mesh.len > 0 && turtle_mesh.len <= MAX_TURTLE_VERTICES);
 
     // A small, controlled arena isolates movement and interaction from the
     // terrain generator. All checks call the same functions as the game.
@@ -2057,6 +2265,9 @@ fn init_renderer(r: Renderer&) {
     let empty_debris: Vertex[MAX_DEBRIS * 6] = [Vertex { .. }; MAX_DEBRIS * 6];
     r.debris_buffer = gfx::vertex_buffer(bytes_of(empty_debris));
     if r.debris_buffer.id == 0 { abort(str("fragment buffer: ", gfx::error())); }
+    let empty_turtles: Vertex[MAX_TURTLE_VERTICES] = [Vertex { .. }; MAX_TURTLE_VERTICES];
+    r.turtle_buffer = gfx::vertex_buffer(bytes_of(empty_turtles));
+    if r.turtle_buffer.id == 0 { abort(str("turtle buffer: ", gfx::error())); }
 }
 
 fn inspect_game(s: Session&) -> FrameState {
@@ -2217,6 +2428,7 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
         s.play.elapsed += dt;
         advance_time(s.world, dt);
         animate_debris(s.world, dt);
+        update_turtles(s.world, dt);
         if gfx::key_pressed("F") || c.fly_pressed {
             toggle_flying(s.world);
         }
@@ -2307,6 +2519,10 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
     if fragments.len > 0 && !gfx::update_buffer(s.renderer.debris_buffer, bytes_of(fragments)) {
         abort(str("fragment upload: ", gfx::error()));
     }
+    let turtle_mesh = turtle_vertices(s.world);
+    if turtle_mesh.len > 0 && !gfx::update_buffer(s.renderer.turtle_buffer, bytes_of(turtle_mesh)) {
+        abort(str("turtle upload: ", gfx::error()));
+    }
     let aspect = pixels.x as f32 / pixels.y;
     let view = gfx::look_at(eye(s.world), eye(s.world) + ahead, float3 { 0.0, 1.0, 0.0 });
     let view_proj = gfx::mul(gfx::perspective(1.15, aspect, 0.05, 500.0), view);
@@ -2346,6 +2562,10 @@ fn step_game(s: Session&, c: Controls) -> FrameState {
     if fragments.len > 0 {
         gfx::bind_vertex_buffer(s.renderer.debris_buffer);
         gfx::draw(fragments.len);
+    }
+    if turtle_mesh.len > 0 {
+        gfx::bind_vertex_buffer(s.renderer.turtle_buffer);
+        gfx::draw(turtle_mesh.len);
     }
     gfx::bind(s.renderer.water_pipeline);
     gfx::bind_texture(gfx::FRAGMENT, 0, s.renderer.atlas, s.renderer.sampler);

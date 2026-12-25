@@ -132,6 +132,23 @@ struct Player_g {
     uint8_t grounded_g;
 };
 
+typedef struct Turtle_g Turtle_g;
+struct Turtle_g {
+    float home_x_g;
+    float home_z_g;
+    float rx_g;
+    float rz_g;
+    float angle_g;
+    float speed_g;
+    float phase_g;
+    float x_g;
+    float y_g;
+    float z_g;
+    float yaw_g;
+    float roll_g;
+    float pitch_g;
+};
+
 typedef struct Hit_g Hit_g;
 struct Hit_g {
     uint8_t found_g;
@@ -255,6 +272,8 @@ typedef struct { int64_t e[25600]; } a25600_i64;
 
 typedef struct { uint8_t e[100]; } a100_b;
 
+typedef struct { Turtle_g e[3]; } a3_Turtle_g;
+
 struct World_g {
     SaveHeader_g game_g;
     a1638400_u8 blocks_g;
@@ -269,6 +288,7 @@ struct World_g {
     a100_b dirty_chunks_g;
     int64_t revision_g;
     uint8_t flying_g;
+    a3_Turtle_g turtles_g;
 };
 
 typedef struct gfx_Sampler_g3 gfx_Sampler_g3;
@@ -307,6 +327,7 @@ struct Renderer_g {
     gfx_Pipeline_g3 hud_pipeline_g;
     gfx_Buffer_g3 hud_buffer_g;
     gfx_Buffer_g3 debris_buffer_g;
+    gfx_Buffer_g3 turtle_buffer_g;
     a100_ChunkMesh_g chunks_g;
 };
 
@@ -357,6 +378,17 @@ typedef struct { int32_t e[6]; } a6_i32;
 
 typedef struct { uint8_t e[2]; } a2_u8;
 
+typedef struct { int64_t e[6]; } a6_i64;
+
+typedef struct Vertex_g Vertex_g;
+struct Vertex_g {
+    vec3_g_f32 pos_g;
+    vec3_g_f32 normal_g;
+    vec2_g_f32 uv_g;
+    float shade_g;
+    float material_g;
+};
+
 typedef struct gfx_SamplerDesc_g3 gfx_SamplerDesc_g3;
 struct gfx_SamplerDesc_g3 {
     int32_t min_filter_g;
@@ -389,16 +421,9 @@ struct gfx_PipelineDesc_g3 {
 };
 
 typedef gfx_PipelineDesc_g3 *r_gfx_PipelineDesc_g3 GS_ALIGN1;
-typedef struct Vertex_g Vertex_g;
-struct Vertex_g {
-    vec3_g_f32 pos_g;
-    vec3_g_f32 normal_g;
-    vec2_g_f32 uv_g;
-    float shade_g;
-    float material_g;
-};
-
 typedef struct { Vertex_g e[288]; } a288_Vertex_g;
+
+typedef struct { Vertex_g e[4096]; } a4096_Vertex_g;
 
 typedef struct gfx_TextureDesc_g3 gfx_TextureDesc_g3;
 struct gfx_TextureDesc_g3 {
@@ -446,8 +471,6 @@ struct gfx_Event_g3 {
 };
 
 typedef struct { gfx_Event_g3 *data; int64_t len; } sl_gfx_Event_g3;
-
-typedef struct { int64_t e[6]; } a6_i64;
 
 typedef struct Scene_g Scene_g;
 struct Scene_g {
