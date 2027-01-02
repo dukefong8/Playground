@@ -52,6 +52,7 @@ executable Main
   main-is: Main.hs
   hs-source-dirs: src
   other-modules:
+    Embedded
     Home.Route
     Home.View
     Htmx.Prelude
@@ -62,8 +63,8 @@ executable Main
     Service.Http
     Service.Logger
     Site
+    Todo.Controller
     Todo.Db
-    Todo.Handler
     Todo.Route
     Todo.Servant
     Todo.Static
@@ -76,6 +77,7 @@ test-suite test
   main-is: TestMain.hs
   hs-source-dirs: test src
   other-modules:
+    Embedded
     Home.Route
     Home.View
     Htmx.Prelude
@@ -86,8 +88,8 @@ test-suite test
     Service.Http
     Service.Logger
     Site
+    Todo.Controller
     Todo.Db
-    Todo.Handler
     Todo.Route
     Todo.Servant
     Todo.Static

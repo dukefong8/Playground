@@ -6,7 +6,7 @@ Workflow first (below); module structure, layering rules and recipes are at the 
 Design language: **module / interface / seam / adapter / depth → leverage + locality**
 (see `.agents/skills/codebase-design/SKILL.md`). Directory names like `Service/` stay;
 the prose below names their roles: `Service.Hasql` is a **module**, `Pool/Session/runDb`
-is its **interface**, `Todo.Route` + `Todo.Servant` are two **adapters** at one **seam**.
+is its **interface**, `Todo.Controller` + `Todo.Servant` are two **adapters** at one **seam**.
 
 ## Hard Rules
 
@@ -32,11 +32,14 @@ GHC error codes → <https://errors.haskell.org/index.html>
 `make dev` runs `scripts/dev.sh` under `entr -n -r -d` over `src`, `test`, `static`,
 `scripts`, `hs.cabal`, `cabal.project`, and `Makefile`. Each change:
 
-- rebuilds `build/Main` with `aihc` (`build/build.log`, errors copied to `ghcid.txt`),
-- restarts the server on `:8000` (`build/server.log`),
+- builds `build/candidate/Main` with `aihc` (`build/build.log`, errors copied to `ghcid.txt`),
+- swaps it into `build/Main` and restarts the server on `:8000` (`build/server.log`,
+  pid in `build/server.pid`),
 - runs `aihc test . --test-suite test` in-process against PostgreSQL.
 
-A test failure leaves the server up. To re-run the suites only, touch a source file or run
+The server runs in its own session (`setsid`), so a broken edit leaves the previous server
+serving until a later build succeeds. A test failure or failed build leaves the server up. To
+re-run the suites only, touch a source file or run
 `aihc test . --test-suite test -O0 --dependency-optimization 0` directly.
 
 ## Testing
@@ -107,6 +110,8 @@ src/
   Main.hs           entry: scopes the pool + logger, serves Site.app on :8000
   Site.hs           composes the features: every controller entry point, and the one
                     embedded-asset app, behind the /static, /app and /servant mounts
+  Embedded.hs       the /static embedded-asset app (TH kept out of Site so edits do not
+                    re-run the assets splice)
   Prelude.hs        project prelude; must keep this name
   Service/          shared modules — any feature may import these
     Hasql.hs          the persistence module; its interface is (Pool, poolScope, runDb)
@@ -124,9 +129,11 @@ src/
     Db.hs             Model — the SQL: one *Session per query
     View.hs           View — Html () producers only, parameterized over TodoLinks
     Static.hs         View — the feature's embedded asset (contributed, never routed)
-    Handler.hs        Controller — effects plus form parsing: RouteHandler <view record>;
-                      owns AddTodoRequest/UpdateTodoRequest
-    Route.hs          Controller — ihp-router trie at /app, serving the HTML
+    Controller.hs      Controller — effects, form parsing (RouteHandler <view record>,
+                      owns AddTodoRequest/UpdateTodoRequest), and the ihp-router mount
+                      at /app serving the HTML
+    Route.hs          Controller — the TodoRoute type + [routes|] splice, split out so
+                      view edits do not re-run the routes splice
     Servant.hs        Controller — servant record adapter at /servant
     Test.hs           Test — the tasty suites, run via test/TestMain.hs by aihc test
 ```
@@ -140,11 +147,11 @@ value — allowed, and worth a test — while importing that subdir's module is 
 Allowed directions (importer → imported):
 
 ```
-Controller → Model, View, Service.*, Htmx.*, Home.*   (Handler → Db, Type; Route/Servant → Handler, View, Type)
+Controller → Model, View, Service.*, Htmx.*, Home.*   (Controller → Db, Type, Route, View; Servant → Controller, View, Type)
 View       → Model (own subdir), Htmx.*, Static (own feature)
-Model      → Service.Hasql, Type (own subdir)          (Db → Type; nothing in Model touches Handler/View)
+Model      → Service.Hasql, Type (own subdir)          (Db → Type; nothing in Model touches Controller/View)
 Service.*  → Service.* only
-Site       → Home.Route, */Route, */Servant, */Static
+Site       → Embedded, Home.Route, */Controller, */Servant
 Test       → own subdir, Service.*
 ```
 
@@ -152,16 +159,16 @@ Forbidden: Model/View → Controller; any feature → another feature; anything 
 (except `Main`); `Service.*` → feature or `Htmx.*`.
 
 - **Model and View never import Controller.** `Type.hs`, `Db.hs`, `View.hs` and `Static.hs` must
-  still build with `Handler.hs`, `Route.hs` and `Servant.hs` deleted. Controllers read the model
+  still build with `Controller.hs`, `Route.hs` and `Servant.hs` deleted. Controllers read the model
   and render the views; never the reverse.
 - **A feature imports its own subdir, `Service.*`, and the utility modules (`Htmx`, `Home`) — and
   nothing else.** No `Todo.* → Foo.*`: another feature's model, view or handler is off limits. The
   way to share something is to make it a `Service` (infrastructure) or a utility module, not to
   reach across subdirs.
 - **`Site` is the only composer.** It imports the features to mount them — every controller entry
-  point (`*/Route`, `*/Servant`), plus their embedded assets — and nothing else does. A view must
-  not import `Site` (that inverts the seam and closes a cycle), which is why an asset's URL is derived
-  in its own feature (`Todo.Static.todoFilterUrl`).
+  point (`*/Controller`, `*/Servant`), plus their embedded assets (`Embedded`) — and nothing else
+  does. A view must not import `Site` (that inverts the seam and closes a cycle), which is why an
+  asset's URL is derived in its own feature (`Todo.Static.todoFilterUrl`).
 - **A feature's `Test.hs` builds its own stack, not the site** — `appWithPool ihpApp` for `/app`,
   `appWithStatic servantApp` for `/servant` — so the slice is tested in isolation, with a
   filesystem mock standing in for the site's `/static`. What is left to the composer (the home
@@ -170,11 +177,11 @@ Forbidden: Model/View → Controller; any feature → another feature; anything 
   no `Lucid` import. `Htmx.Prelude` is the only renderer, through `htmlResponse` (Status → Html →
   Response) and `viewResponse`; nothing else turns a view into bytes, and no byte-level renderer is
   exported at all. The view records controllers hand back are Model's (`Todo/Type.hs`).
-- **Handlers are controllers: they may decide status, never markup.** `Todo.Handler` takes a `Pool`
-  and returns a view record (`TodosView`, `TodoMutationView`, …), or throws the `RouteError` it
-  wants — `editTodoForm` answers `status404 "Todo not found"` for a row that is gone. Rendering is
-  never its business, and both mounts call the same nine functions unchanged, which is what keeps
-  them identical.
+- **Handlers are controllers: they may decide status, never markup.** `Todo.Controller` takes a
+  `Pool` and returns a view record (`TodosView`, `TodoMutationView`, …), or throws the `RouteError`
+  it wants — `editTodoForm` answers `status404 "Todo not found"` for a row that is gone. Rendering
+  is never its business, and both mounts call the same nine functions unchanged, which is what
+  keeps them identical.
 - **Infrastructure lives in `Service/`.** `Service.*` never imports a feature or `Htmx.*`, and a
   feature never reaches hasql-pool or colog directly — it goes through `Service.Hasql` and
   `Service.Logger`.
@@ -196,9 +203,9 @@ The whole graph is one `grep -rn '^import [A-Z]' src/` — every edge should mat
 
 ## Recipes
 
-- **A route** — a constructor on the route ADT, a line in the `[routes|…|]` block, a `dispatchTodo`
-  clause, the twin in `Todo.Servant`, and a case in `webBehaviorTests` (which runs it against both
-  prefixes).
+- **A route** — a constructor on the route ADT and a line in the `[routes|…|]` block in
+  `Todo.Route`, a `dispatchTodo` clause in `Todo.Controller`, the twin in `Todo.Servant`, and a
+  case in `webBehaviorTests` (which runs it against both prefixes).
 - **A view** — an `Html ()` producer in `Todo/View.hs` taking `TodoLinks` first; serve it with
   `viewResponse` from the route.
 - **A query** — a `…Session :: Session a` in `Todo/Db.hs` built with `typedSql`, called through
@@ -207,6 +214,6 @@ The whole graph is one `grep -rn '^import [A-Z]' src/` — every edge should mat
 - **An embedded asset** — a key constant, its URL, `assetSources` and `assetEntries` in the
   feature's `Static.hs`, plus its names in the `Site` splice lists.
 - **A feature** — a `Foo/` subdir with its four slices: Model (`Type.hs`, `Db.hs`), View (`View.hs`,
-  and `Static.hs` if it ships assets), Controller (`Handler.hs` plus `Route.hs` and/or `Servant.hs`)
-  and `Test.hs`. Then one branch per controller in `Site.app`, and the asset names in the `Site`
-  splice lists if it has any.
+  and `Static.hs` if it ships assets), Controller (`Controller.hs` plus `Route.hs` and/or
+  `Servant.hs`) and `Test.hs`. Then one branch per controller in `Site.app`, and the asset names
+  in the `Site` splice lists if it has any.

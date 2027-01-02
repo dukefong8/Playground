@@ -12,13 +12,11 @@
 -- Every htmx route takes @Header "HX-Request" 'Htmx.Type.IsHtmxRequest'@:
 -- servant parses it with the 'Htmx.Type' smart constructors, so malformed
 -- htmx headers are rejected at the boundary while the handlers share the
--- exact 'Todo.Handler' logic (and 'Todo.View' rendering) with the
--- ihp-router stack in 'Todo.Route'.
+-- exact 'Todo.Controller' logic (and 'Todo.View' rendering) with the
+-- ihp-router stack in 'Todo.Controller'.
 module Todo.Servant
   ( servantApp
   ) where
-
-import Prelude hiding (Handler)
 
 import Data.ByteString.Lazy qualified as LBS
 import GHC.Generics (Generic)
@@ -35,7 +33,7 @@ import Home.Route (notFoundResponse)
 import Htmx.Prelude (HTML, Html, IsHtmxRequest)
 import Service.Hasql hiding (ServerError)
 import Service.Http
-import Todo.Handler
+import Todo.Controller
 import Todo.Type
 import Todo.View
 

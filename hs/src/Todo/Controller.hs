@@ -3,7 +3,10 @@
 {-# LANGUAGE NoFieldSelectors    #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings   #-}
-module Todo.Handler
+
+-- | The todo controller: effects plus form parsing, and the ihp-router mount
+-- at @/app@ serving the HTML.
+module Todo.Controller
   ( getTodosPage
   , getTodoListPartial
   , addTodo
@@ -13,16 +16,24 @@ module Todo.Handler
   , clearCompleted
   , editTodoForm
   , updateTodo
+  , ihpApp
   ) where
 
 import Data.Text qualified as T
-
 import Network.HTTP.Types (status404)
+import Network.Wai (Application, Request, Response, ResponseReceived)
+import Web.FormUrlEncoded (FromForm)
+
+import Home.Route (notFoundResponse)
+import Htmx.Prelude (Html, viewResponse)
+import IHP.Router.WAI (routeTrieMiddleware)
 import Service.Hasql
-import Service.Http (RouteHandler, runDbOr500, throwRouteError)
+import Service.Http
 import Service.Logger
 import Todo.Db
+import Todo.Route (TodoRoute (..), todoRouteTrie)
 import Todo.Type
+import Todo.View
 
 getTodosPage :: HasCallStack => Pool -> RouteHandler TodosView
 getTodosPage pool = do
@@ -116,3 +127,51 @@ updateTodo pool todoId request = do
       { editingTodoId = Just (unTodoId todoId)
       , editingTitle = Just title'
       }
+
+-- | Links rendered into every ihp-served view.
+ihpLinks :: TodoLinks
+ihpLinks = todoLinks "/app"
+
+ihpApp :: Pool -> Application
+ihpApp pool =
+  routeTrieMiddleware
+    (todoRouteTrie (dispatchTodo pool))
+    notFoundApplication
+
+dispatchTodo :: Pool -> TodoRoute -> Application
+dispatchTodo pool TodosPageAction req respond =
+  runView (todosViewHtml ihpLinks) (getTodosPage pool) req respond
+dispatchTodo pool TodoListAction req respond =
+  runView (todoListViewHtml ihpLinks) (getTodoListPartial pool) req respond
+dispatchTodo pool AddTodoAction req respond =
+  withParsedBody req (addTodo pool) (todoMutationViewHtml ihpLinks) respond
+dispatchTodo pool ClearTodosAction req respond =
+  runView (todoMutationViewHtml ihpLinks) (clearCompleted pool) req respond
+dispatchTodo pool ToggleAllTodosAction req respond =
+  runView (todoMutationViewHtml ihpLinks) (toggleAllTodos pool) req respond
+dispatchTodo pool (ToggleTodoAction rawId) req respond =
+  runView (todoMutationViewHtml ihpLinks) (toggleTodo pool (toTodoId rawId)) req respond
+dispatchTodo pool (DeleteTodoAction rawId) _req respond =
+  runView (todoMutationViewHtml ihpLinks) (deleteTodo pool (toTodoId rawId)) _req respond
+dispatchTodo pool (EditTodoAction rawId) _req respond =
+  runView (todoEditViewHtml ihpLinks) (editTodoForm pool (toTodoId rawId)) _req respond
+dispatchTodo pool (UpdateTodoAction rawId) req respond =
+  withParsedBody req (updateTodo pool (toTodoId rawId)) (todoMutationViewHtml ihpLinks) respond
+
+runView :: (a -> Html ()) -> RouteHandler a -> Application
+runView renderHtml action _req respond = do
+  result <- runRouteHandler action
+  respond case result of
+    Left err    -> errorResponse err
+    Right value -> viewResponse renderHtml value
+
+withParsedBody :: FromForm a => Request -> (a -> RouteHandler b) -> (b -> Html ()) -> (Response -> IO ResponseReceived) -> IO ResponseReceived
+withParsedBody req action renderHtml respond = do
+  parsed <- runRouteHandler (parseRequestBody req)
+  case parsed of
+    Left err    -> respond (errorResponse err)
+    Right value -> runView renderHtml (action value) req respond
+
+notFoundApplication :: Application
+notFoundApplication _req respond =
+  respond notFoundResponse

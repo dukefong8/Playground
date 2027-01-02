@@ -12,6 +12,7 @@ module Todo.Db
   , clearCompletedSession
   , getTodoSession
   , updateTodoTitleSession
+  , truncateTodosSession
   ) where
 
 import IHP.TypedSql.Hasql (sqlExecTypedSession, sqlQueryTypedSession, typedSql)
@@ -76,4 +77,9 @@ updateTodoTitleSession todoId title' = void $ sqlExecTypedSession [typedSql|
 getTodosSession :: Session [Todo]
 getTodosSession = sqlQueryTypedSession [typedSql|
   select id, title, completed from todos order by id
+|]
+
+truncateTodosSession :: Session ()
+truncateTodosSession = void $ sqlExecTypedSession [typedSql|
+  delete from todos
 |]

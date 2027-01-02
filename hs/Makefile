@@ -14,6 +14,13 @@ watch: dev
 
 dev: env
 	@command -v entr >/dev/null || { echo "entr is required for make dev" >&2; exit 1; }
+	cleanup() {
+		if [ -s build/server.pid ]; then
+			kill "$$(cat build/server.pid)" 2>/dev/null || true
+			rm -f build/server.pid
+		fi
+	}
+	trap cleanup EXIT
 	set +e
 	while :; do
 		find src test static scripts hs.cabal cabal.project Makefile -type f | entr -n -r -d ./scripts/dev.sh
