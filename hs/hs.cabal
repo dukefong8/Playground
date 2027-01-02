@@ -1,0 +1,102 @@
+cabal-version: 3.4
+name: hs
+version: 0.1.0.0
+build-type: Simple
+
+common shared
+  default-language: GHC2024
+  default-extensions:
+    BlockArguments
+    DataKinds
+    DerivingVia
+    DuplicateRecordFields
+    GHC2024
+    OverloadedLabels
+    OverloadedRecordDot
+    OverloadedStrings
+    QuasiQuotes
+    TemplateHaskell
+  build-depends:
+    base
+    , aeson
+    , bytestring
+    , containers
+    , co-log
+    , co-log-core
+    , fast-logger
+    , hasql
+    , hasql-pool
+    , http-api-data
+    , http-media
+    , http-types
+    , ihp-hsx-lucid2
+    , ihp-hsx-parser
+    , ihp-router
+    , ihp-typed-sql
+    , lucid2
+    , optics
+    , pqi-native
+    , relude
+    , servant
+    , servant-server
+    , strict-wrapper
+    , template-haskell
+    , text
+    , wai
+    , wai-app-static
+    , wai-extra
+    , warp
+
+executable Main
+  import: shared
+  main-is: Main.hs
+  hs-source-dirs: src
+  other-modules:
+    Home.Route
+    Home.View
+    Htmx.Prelude
+    Htmx.QQ
+    Htmx.Type
+    Prelude
+    Service.Hasql
+    Service.Http
+    Service.Logger
+    Site
+    Todo.Db
+    Todo.Handler
+    Todo.Route
+    Todo.Servant
+    Todo.Static
+    Todo.Type
+    Todo.View
+
+test-suite test
+  import: shared
+  type: exitcode-stdio-1.0
+  main-is: TestMain.hs
+  hs-source-dirs: test src
+  other-modules:
+    Home.Route
+    Home.View
+    Htmx.Prelude
+    Htmx.QQ
+    Htmx.Type
+    Prelude
+    Service.Hasql
+    Service.Http
+    Service.Logger
+    Site
+    Todo.Db
+    Todo.Handler
+    Todo.Route
+    Todo.Servant
+    Todo.Static
+    Todo.Test
+    Todo.Type
+    Todo.View
+  build-depends:
+    silently
+    , tasty
+    , tasty-hunit
+    , tasty-html
+    , tasty-wai

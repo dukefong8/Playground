@@ -2,44 +2,34 @@ SHELL := bash
 .ONESHELL:
 .SHELLFLAGS := -eu -o pipefail -c
 
-GHC  ?= 9.12
+AIHC ?= aihc
 MAIN ?= Main
-EXE  := $(shell basename $(MAIN) .Main)
+# ghc-lib-parser's optimised archive has an aihc codegen mismatch that breaks
+# the Template Haskell splice image link, so keep dependencies unoptimised.
+AIHC_DEP_OPTS ?= --dependency-optimization 0
 
-.PHONY: dev exe env pg
+.PHONY: dev watch exe env pg
 
-dev:
-	ghciwatch --clear --no-interrupt-reloads \
-		--command ghci-$(GHC) \
-		--error-file ghcid.txt \
-		--watch . \
-		--reload-glob '**/*.cljs' \
-		--reload-glob  '!dist-newstyle/**' \
-		--restart-glob '!dist-newstyle/**' \
-		--restart-glob '.ghc.environment.*' \
-		--restart-glob Makefile \
-		--after-startup-ghci 'Main.main' \
-		--after-reload-ghci 'Main.main' \
-		--test-ghci 'Todo.Test.tasty Todo.Test.testDB' \
-		--test-ghci 'Todo.Test.tasty Todo.Test.testRoute' \
-		--test-ghci 'Todo.Test.tasty Todo.Test.testRouteServant'
+watch: dev
+
+dev: env
+	@command -v entr >/dev/null || { echo "entr is required for make dev" >&2; exit 1; }
+	set +e
+	while :; do
+		find src test static scripts hs.cabal cabal.project Makefile -type f | entr -n -r -d ./scripts/dev.sh
+		rc=$${PIPESTATUS[1]}
+		case $$rc in
+			1|2) ;;  # file removed / directory altered: regenerate the watch list
+			*) exit $$rc ;;
+		esac
+	done
 
 exe:
-	mkdir -p .build && ln -sf .build .hiefiles && ln -sf .build .hifiles
-	ghc-$(GHC) -threaded -rtsopts -isrc -outputdir .build -main-is $(MAIN) -o .build/$(EXE) $(MAIN)
+	@mkdir -p build
+	$(AIHC) build . --executable $(MAIN) -o build $(AIHC_DEP_OPTS)
 
 env:
-	rm .ghc.environment.*$(GHC)* || true
-	cabal install -w ghc-$(GHC) --enable-documentation \
-		--package-env . --lib \
-		base relude containers stm-containers text template-haskell \
-		aeson generic-data optics witch safe-wild-cards strict-wrapper \
-		hasql hasql-pool pqi-native ihp-typed-sql postgresql-types \
-		http-api-data http-media http-types ihp-hsx ihp-router lucid2 \
-		servant servant-server wai wai-app-static wai-extra warp \
-		co-log co-log-core fast-logger fx mtl io-classes io-sim \
-		breakpoint nothunks rapid silently \
-		tasty tasty-hunit tasty-html tasty-silver tasty-wai
+	$(AIHC) build . --only-dependencies $(AIHC_DEP_OPTS)
 
 pg:
 	docker run --name postgres \

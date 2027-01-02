@@ -9,6 +9,7 @@
 {-# LANGUAGE QuasiQuotes           #-}
 module Todo.Test (tasty, testRoute, testRouteServant, testDB) where
 
+import Control.Exception (evaluate, try)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isDigit)
 import Data.Text qualified as T
@@ -19,12 +20,14 @@ import Network.Wai
 import Network.Wai.Application.Static (defaultWebAppSettings, staticApp)
 import Network.Wai.Test qualified as WaiTest
 import Service.Hasql
+import System.Exit qualified as Exit
 import System.IO.Silently (capture)
 import Test.Tasty
 import Test.Tasty.HUnit
 import Test.Tasty.Ingredients (composeReporters, tryIngredients)
 import Test.Tasty.Ingredients.ConsoleReporter (consoleTestReporter)
-import Test.Tasty.Options (OptionSet)
+import Test.Tasty.Options (OptionSet, setOption)
+import Test.Tasty.Runners (NumThreads (..))
 import Test.Tasty.Runners.Html (HtmlPath (HtmlPath), htmlRunner)
 import Test.Tasty.Wai hiding (Session, head)
 import Test.Tasty.Wai qualified as Test
@@ -40,15 +43,18 @@ tasty :: TestTree -> IO ()
 tasty action = do
   Logger.nullLogger
   old <- readGhcid
-  (output, _ok) <- capture (runTree tests)
+  (output, ok) <- capture (runTree tests)
   putStr output
   writeFileText "ghcid.txt" (toText output <> old)
+  if ok then pure () else Exit.exitFailure
   where
     tests = localOption (Just (HtmlPath "tasty.html")) action
     ingredients =
       htmlRunner `composeReporters` consoleTestReporter : defaultIngredients
     runTree t =
-      case tryIngredients ingredients (mempty :: OptionSet) t of
+      -- The suites share one PostgreSQL table and truncate it between cases,
+      -- so run them sequentially.
+      case tryIngredients ingredients (setOption (NumThreads 1) (mempty :: OptionSet)) t of
         Nothing       -> pure False
         Just runTests -> runTests
     readGhcid :: IO Text
@@ -58,7 +64,7 @@ tasty action = do
         Left _     -> pure ""
         Right text -> evaluate (T.length text) >> pure text
 
--- | Auto-run test suites (see Makefile --test-ghci hooks).
+-- | Auto-run test suites (see test/TestMain.hs).
 testDB :: TestTree
 testDB = withResource acquirePool releasePool $ \getPool ->
   testGroup "Todo persistence behavior"

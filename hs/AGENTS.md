@@ -10,68 +10,54 @@ is its **interface**, `Todo.Route` + `Todo.Servant` are two **adapters** at one 
 
 ## Hard Rules
 
-- **DO NOT run `cabal`, `stack`** — the project uses `ghciwatch` (via `make dev`) for REPL-driven development. Dependencies are pre-installed through `make env` (which internally uses `cabal install`).
-- **DO NOT send commands to the ghciwatch tmux pane** — `make dev` runs ghciwatch, not an interactive GHCi REPL. Commands typed there hit a dead shell. The Makefile's ghciwatch hooks run `main` and the test suites after every reload; put one-off checks in a test case instead.
-- **Prefer Prelude first** — check `ghci -e ':browse Prelude'` and `ghci -e':hoogle <name>|<type>'` before adding any import from other modules. The project Prelude re-exports Relude, Optics, MonadThrow, MonadAsync, and Data.Strict.Wrapper. Only add an explicit import when Prelude genuinely lacks what you need.
+- **DO NOT run `cabal`, `stack`** — the project builds with `aihc`. `make env` prepares dependencies through `aihc`; `make exe` builds `build/Main`; `make dev` (alias `make watch`) watches and rebuilds via `entr`.
+- **`make dev` is not an interactive REPL** — it runs `scripts/dev.sh` under `entr -n -r -d`, which rebuilds the server, restarts it, and runs the test suites. Put one-off checks in a test case instead.
+- **Prefer Prelude first** — the project Prelude re-exports Relude, Optics, and Data.Strict.Wrapper. Only add an explicit import when Prelude genuinely lacks what you need.
 
 ## Build & Error Feedback
 
-ghciwatch (via `make dev`) runs in the background and writes live errors to `ghcid.txt`. When nvim-mcp LSP is connected, use `mcp__nvim_buffer_diagnostics` for HLS diagnostics.
+`make exe` runs `aihc build` and produces `build/Main`. `make dev` rebuilds on every save and writes compile errors to `ghcid.txt` (and stderr); when nvim-mcp LSP is connected, also use `mcp__nvim_buffer_diagnostics` for HLS diagnostics.
 
-Always consult BOTH sources before concluding code is clean:
+Before concluding code is clean:
 
 ```bash
-cat ghcid.txt          # check compile errors
-# ghciwatch's pane: locate the ghciwatch process, then the pane on its tty. Keyed
-# on the process rather than the pane's foreground command — that reads `make`,
-# since ghciwatch is its child — and not on an index, which moves with the layout.
-GHCW_PANE=$(tmux list-panes -a -F '#{pane_id} #{pane_tty}' | \
-  awk -v t="$(ps -o tty= -p "$(pgrep -x ghciwatch | head -1)" 2>/dev/null | tr -d ' ')" \
-    '$2 ~ t {print $1; exit}')
-tmux capture-pane -t "$GHCW_PANE" -p -S -30   # check auto-run test output
+cat ghcid.txt                     # last build errors, or the test output after a clean run
+cat build/server.log              # server output
 ```
 
 GHC error codes → <https://errors.haskell.org/index.html>
 
-## Auto-run Hooks (ghciwatch)
+## Development Loop (`make dev` / `make watch`)
 
-`make dev` passes two kinds of hooks to ghciwatch:
+`make dev` runs `scripts/dev.sh` under `entr -n -r -d` over `src`, `test`, `static`,
+`scripts`, `hs.cabal`, `cabal.project`, and `Makefile`. Each change:
 
-- `--after-startup-ghci` / `--after-reload-ghci`: `Main.main` restarts the server thread.
-- `--test-ghci`: qualified `Todo.Test.tasty ...` calls for each suite.
+- rebuilds `build/Main` with `aihc` (`build/build.log`, errors copied to `ghcid.txt`),
+- restarts the server on `:8000` (`build/server.log`),
+- runs `aihc test . --test-suite test` in-process against PostgreSQL.
 
-`.ghci` adds `Main` then `Todo.Test` as targets and keeps both modules in scope with
-`:module + Main` and `:module + Todo.Test`. The hooks use qualified names so they still resolve
-after a reload changes the current module. Results appear in the pane:
-
-```bash
-touch test/Todo/Test.hs    # re-runs its suites
-```
-
-Then check the pane:
-
-```bash
-tmux capture-pane -t "$GHCW_PANE" -p -S -30 | grep -E "(OK|passed|failed|All)"
-```
+A test failure leaves the server up. To re-run the suites only, touch a source file or run
+`aihc test . --test-suite test -O0 --dependency-optimization 0` directly.
 
 ## Testing
 
-Three suites, each run by a Makefile `--test-ghci` hook:
+Three suites run together through `Todo.Test.tasty` (entry point `test/TestMain.hs`):
 
 ```haskell
-Todo.Test.tasty Todo.Test.testDB              -- persistence CRUD (1 case)
-Todo.Test.tasty Todo.Test.testRoute           -- ihp-router behaviour (5 cases)
-Todo.Test.tasty Todo.Test.testRouteServant    -- the same 5 cases, over /servant
+Todo.Test.testDB              -- persistence CRUD (1 case)
+Todo.Test.testRoute           -- ihp-router behaviour (5 cases)
+Todo.Test.testRouteServant    -- the same 5 cases, over /servant
 ```
 
-The `Todo.Test` definitions stay in `test/Todo/Test.hs`; the hooks live in the `dev` target of `Makefile`.
+The `Todo.Test` definitions stay in `test/Todo/Test.hs`; `test/TestMain.hs` collects them and exits
+non-zero on failure. The suites run with `NumThreads 1` because they truncate shared tables.
 
 `testRoute` and `testRouteServant` are one body of assertions parameterized by mount prefix
 (`webBehaviorTests … "/app"` / `"/servant"`), each stack built directly (`appWithStatic ihpApp`,
 `appWithStatic servantApp`) so the feature is tested without the site. The one site-owned prefix the
 page needs, `/static`, comes from a wai-app-static filesystem mock over `static/` (`mockStatic`).
-Assertions are on status and body — headers are deliberately not asserted. Isolation is by truncation, not transactions, and ghciwatch re-runs the suites
-on every reload: browser state does not survive one.
+Assertions are on status and body — headers are deliberately not asserted. Isolation is by truncation, not transactions, and the suites
+re-run on every reload: browser state does not survive one.
 
 Browser smoke tests use chrome-devtools MCP — the app is at `/app/todos`, the servant twin at
 `/servant/todos`:
@@ -108,7 +94,7 @@ cabal test ihp-typed-sql:spec --test-show-details=direct --test-options='--match
 
 ## Hole-Driven Development
 
-Write type signatures first; use `_` for unknowns. Check typed-hole suggestions in `ghcid.txt` immediately on save. Fill holes incrementally.
+Write type signatures first; use `_` for unknowns. Check typed-hole suggestions in `ghcid.txt` after a rebuild or from the LSP. Fill holes incrementally.
 
 ## Module Structure
 
@@ -118,7 +104,7 @@ rules use.
 
 ```
 src/
-  Main.hs           entry: scopes the pool + logger with Fx, serves Site.app on :8000
+  Main.hs           entry: scopes the pool + logger, serves Site.app on :8000
   Site.hs           composes the features: every controller entry point, and the one
                     embedded-asset app, behind the /static, /app and /servant mounts
   Prelude.hs        project prelude; must keep this name
@@ -142,7 +128,7 @@ src/
                       owns AddTodoRequest/UpdateTodoRequest
     Route.hs          Controller — ihp-router trie at /app, serving the HTML
     Servant.hs        Controller — servant record adapter at /servant
-    Test.hs           Test — the tasty suites, run by Makefile --test-ghci hooks
+    Test.hs           Test — the tasty suites, run via test/TestMain.hs by aihc test
 ```
 
 ## Layering Rules

@@ -10,13 +10,13 @@ module Service.Hasql
   , module Hasql.Session
   , module Hasql.Statement
   , module Hasql.Errors
-  , poolScope
+  , withPool
   , acquirePool
   , releasePool
   , runDb
   ) where
 
-import Fx (Scope, acquire, registerRelease, runTotalIO)
+import Control.Exception (bracket)
 import Hasql.Connection.Settings qualified as Connection
 import Hasql.Errors
 import Hasql.Pool qualified as Pool
@@ -42,14 +42,10 @@ acquirePool = do
 releasePool :: Pool.Pool -> IO ()
 releasePool = Pool.release
 
--- | The pool for the lifetime of the scope, released on scope exit, thread
--- cancellation included. Acquisition and release are total IO: a failure is a
--- fatal application error, not an error a request could answer.
-poolScope :: Scope IO Void Pool.Pool
-poolScope = do
-  pool <- acquire (runTotalIO (const acquirePool))
-  registerRelease (runTotalIO (const (releasePool pool)))
-  pure pool
+-- | Run an action with a connection pool, releasing it when the action exits,
+-- including on exceptions and thread cancellation.
+withPool :: (Pool.Pool -> IO a) -> IO a
+withPool = bracket acquirePool releasePool
 
 runDb :: Pool.Pool -> Session a -> IO (Either Pool.UsageError a)
 runDb = Pool.use
