@@ -6,9 +6,9 @@
 {-# LANGUAGE NoFieldSelectors      #-}
 {-# LANGUAGE OverloadedRecordDot   #-}
 {-# LANGUAGE OverloadedStrings     #-}
-{-# LANGUAGE QuasiQuotes           #-}
 module Todo.Test (tasty, testRoute, testRouteServant, testDB) where
 
+import Control.Exception (evaluate, try)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isDigit)
 import Data.Text qualified as T
@@ -31,11 +31,10 @@ import Test.Tasty.Wai qualified as Test
 
 import Service.Logger qualified as Logger
 import Todo.Db
-import Todo.Route (ihpApp)
+import Todo.Controller (ihpApp)
 import Todo.Servant (servantApp)
 import Todo.Type
 
-import IHP.TypedSql.Hasql (sqlExecTypedSession, typedSql)
 tasty :: TestTree -> IO ()
 tasty action = do
   Logger.nullLogger
@@ -362,8 +361,3 @@ todoIdsFromText body =
            in maybe id (:) (readMaybe (toString digits)) (todoIdsFromText remaining)
   where
     todoItemIdPrefix = "id=\"todo-"
-
-truncateTodosSession :: Session ()
-truncateTodosSession = void $ sqlExecTypedSession [typedSql|
-  delete from todos
-|]

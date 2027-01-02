@@ -90,12 +90,44 @@
            (now)])))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Minecraft tower screenshot
+;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(def tower-image (java.io.File. "../jl/mini_minecraft.png"))
+
+(defn tower-png [req]
+  (if (.exists tower-image)
+    {:status 200
+     :headers {"Content-Type" "image/png"
+               "Cache-Control" "no-store"}
+     :body (java.nio.file.Files/readAllBytes (.toPath tower-image))}
+    {:status 404
+     :headers {"Content-Type" "text/plain; charset=utf-8"}
+     :body "mini_minecraft.png not found"}))
+
+(defn tower [req]
+  {:status 200
+   :headers {"Content-Type" "text/html; charset=utf-8"}
+   :body (str "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+              "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+              "<title>Mini Minecraft Tower</title>"
+              "<style>html,body{margin:0;min-height:100%;background:#f1f5fb;color:#162033;"
+              "font-family:system-ui,-apple-system,sans-serif}main{max-width:1200px;margin:0 auto;"
+              "padding:24px;text-align:center}h1{font-size:1.4rem;font-weight:600;margin:0 0 16px}"
+              "img{max-width:100%;height:auto;border-radius:12px;box-shadow:0 18px 50px #25345233}"
+              "a{color:#2563eb}</style></head><body><main><h1>Mini Minecraft Tower</h1>"
+              "<img src=\"/tower.png?v=" (System/nanoTime) "\" alt=\"Mini Minecraft tower at night\">"
+              "<p><a href=\"/tower.png\">Open raw screenshot</a></p></main></body></html>")})
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Routes
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 (def routes (merge {"GET /" index
                     "GET /client.cljs" js
                     "GET /hello-sse" (use-sse #'update-hello)
-                    "GET /clock-sse" (use-sse #'update-clock)}
+                    "GET /clock-sse" (use-sse #'update-clock)
+                    "GET /tower" tower
+                    "GET /tower.png" tower-png}
                    todoapp/routes))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;

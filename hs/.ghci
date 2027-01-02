@@ -16,7 +16,7 @@
 :set -fno-defer-typed-holes
 :set -fplugin=Debug.Breakpoint
 
-:set -outputdir .build
+:set -outputdir build
 :set -isrc
 :set -itest
 

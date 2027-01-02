@@ -7,9 +7,8 @@ module Main
 import Network.Wai.Handler.Warp qualified as Wai
 import Rapid
 
-import Fx (runFx, runTotalIO, scoping)
-import Service.Hasql (poolScope)
-import Service.Logger (loggerScope)
+import Service.Hasql (withPool)
+import Service.Logger (withLogger)
 import Site (app)
 
 main :: IO ()
@@ -19,7 +18,6 @@ main =
 
 serve :: IO ()
 serve =
-  runFx $
-    scoping (poolScope <* loggerScope) $
-      runTotalIO \pool ->
-        Wai.run 8000 (app pool)
+  withPool \pool ->
+    withLogger do
+      Wai.run 8000 (app pool)

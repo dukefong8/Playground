@@ -9,29 +9,28 @@ module Service.Logger
   , logInfo
   , logError
   , nullLogger
-  , loggerScope
+  , withLogger
   ) where
 
 import Colog.Core.Action (LogAction (..), cmap)
 import Colog.Message qualified as Colog
 import Colog.Monad (LoggerT, usingLoggerT)
-import Fx (Scope, acquire, registerRelease, runTotalIO)
+import Control.Exception (bracket)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Log.FastLogger (FastLogger, LogStr, LogType' (LogStdout), defaultBufSize, newFastLogger, toLogStr)
 
--- | Where log lines go: the stdout fast-logger installed by 'loggerScope', or
+-- | Where log lines go: the stdout fast-logger installed by 'withLogger', or
 -- nothing until one is installed and after it is released. One per process.
 installed :: IORef (LogStr -> IO ())
 installed = unsafePerformIO (newIORef (const pass))
 {-# NOINLINE installed #-}
 
--- | Acquire the stdout fast-logger for the lifetime of the scope. Release
+-- | Install the stdout fast-logger for the duration of the action. Release
 -- silences the process before closing the handle, so no line can be sent to a
 -- closed logger.
-loggerScope :: Scope IO Void ()
-loggerScope = do
-  (_, close) <- acquire (runTotalIO (const openLogger))
-  registerRelease (runTotalIO (const (nullLogger >> close)))
+withLogger :: IO a -> IO a
+withLogger action =
+  bracket openLogger (\(_, close) -> nullLogger >> close) (const action)
 
 openLogger :: IO (FastLogger, IO ())
 openLogger = do

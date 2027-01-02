@@ -25,8 +25,8 @@ dev:
 		--test-ghci 'Todo.Test.tasty Todo.Test.testRouteServant'
 
 exe:
-	mkdir -p .build && ln -sf .build .hiefiles && ln -sf .build .hifiles
-	ghc-$(GHC) -threaded -rtsopts -isrc -outputdir .build -main-is $(MAIN) -o .build/$(EXE) $(MAIN)
+	mkdir -p build
+	ghc-$(GHC) -threaded -rtsopts -isrc -outputdir build -main-is $(MAIN) -o build/$(EXE) $(MAIN)
 
 env:
 	rm .ghc.environment.*$(GHC)* || true
@@ -35,9 +35,9 @@ env:
 		base relude containers stm-containers text template-haskell \
 		aeson generic-data optics witch safe-wild-cards strict-wrapper \
 		hasql hasql-pool pqi-native ihp-typed-sql postgresql-types \
-		http-api-data http-media http-types ihp-hsx ihp-router lucid2 \
+		http-api-data http-media http-types ihp-hsx-parser ihp-hsx-lucid2 ihp-router lucid2 \
 		servant servant-server wai wai-app-static wai-extra warp \
-		co-log co-log-core fast-logger fx mtl io-classes io-sim \
+		co-log co-log-core fast-logger \
 		breakpoint nothunks rapid silently \
 		tasty tasty-hunit tasty-html tasty-silver tasty-wai
 

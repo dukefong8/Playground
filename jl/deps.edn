@@ -39,6 +39,21 @@
          :git/tag "v0.1.0"
          :git/sha "909255b3bbdc04bbd1c7782b4056f8d2f082ec8d"}
 
+        jolt-lang/glimmer
+        {:git/url "https://github.com/jolt-lang/glimmer"
+         :git/tag "v0.2.5"
+         :git/sha "ac80cf5ba3a08a6bfbe0d459a843a55ed7b2b025"}
+
+        jolt-lang/glimmer-appkit
+        {:git/url "https://github.com/jolt-lang/glimmer-appkit"
+         :git/tag "v0.1.8"
+         :git/sha "42e854e97887a885119db4138238ffcbf3d12963"}
+
+        jolt-lang/glimmer-datastar
+        {:git/url "https://github.com/jolt-lang/glimmer-datastar"
+         :git/tag "v0.1.22"
+         :git/sha "88328cf30f117db6e11b4f331c8216515a17e0a3"}
+
         org.clojure/spec.alpha
         {:mvn/version "0.5.238"}
 

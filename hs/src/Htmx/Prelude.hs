@@ -43,7 +43,7 @@ htmlResponse status body =
   responseLBS status [(hContentType, "text/html; charset=utf-8")] (Lucid.renderBS body)
 
 -- | 'htmlResponse' with the status fixed to 200, for handlers that render a
--- view result ('Todo.Route.runView').
+-- view result ('Todo.Controller.runView').
 viewResponse :: (a -> Html ()) -> a -> Response
 viewResponse renderHtml value =
   htmlResponse status200 (renderHtml value)

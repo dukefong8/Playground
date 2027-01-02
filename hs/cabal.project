@@ -1,7 +1,8 @@
 -- cabal.project
 packages:
-  ../../fx
   ../../ihp/ihp-hsx/
+  ../../ihp/ihp-hsx/parser/
+  ../../ihp/ihp-hsx/lucid2/
   ../../ihp/ihp-router/
   ../../ihp/ihp-typed-sql/
 package *
